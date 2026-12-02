@@ -52,7 +52,7 @@ Options:
   --submodule-recurse       Enable automatic Git Submodule updates
   --check-md                Install check-md (Markdown Linter)
   --claude                  Configure Claude Guide (CLAUDE.md)
-  --gemini                  Configure Gemini & Antigravity Guide (GEMINI.md)
+  --gemini, --agy           Configure Gemini & Antigravity Guide (GEMINI.md)
   --copilot                 Configure GitHub Copilot Instructions (.github/copilot-instructions.md)
   --cursor                  Configure Cursor Rules (.cursorrules)
   --skills                  Install LEAP custom skills for your AI agents
@@ -88,7 +88,7 @@ while [[ $# -gt 0 ]]; do
       OVERRIDE_CLAUDE="y"
       shift
       ;;
-    --gemini)
+    --gemini|--agy)
       OVERRIDE_GEMINI="y"
       shift
       ;;
@@ -556,6 +556,7 @@ configure_gitignore() {
     "*.bak"
     "dev-note-*"
     "/.gemini/"
+    "/.agents/"
     "/.cursor/"
     "/.windsurf/"
     "/.claude/"
@@ -597,7 +598,7 @@ fi
 ask_yes_no "Configure Gemini & Antigravity Guide (GEMINI.md)?" "y" "Creates GEMINI.md in your repository root, which the Gemini CLI and the next-generation Antigravity CLI (agy) natively parse on startup." "$OVERRIDE_GEMINI"
 if [ "$PROMPT_RESULT" = "y" ]; then
   write_gemini
-  INSTALLED_AGENTS="${INSTALLED_AGENTS:+$INSTALLED_AGENTS,}gemini"
+  INSTALLED_AGENTS="${INSTALLED_AGENTS:+$INSTALLED_AGENTS,}gemini,agy"
 fi
 
 # Ask Copilot
@@ -634,7 +635,7 @@ fi
 
 # 4c. Configure .gitignore for Local Rule Projections
 print_step "Configuring .gitignore for LEAP Rule Projections"
-echo "To prevent cluttering your repository's git status, local agent folders (.cursor/, .gemini/, etc.), .bak files, and dev notes should be ignored."
+echo "To prevent cluttering your repository's git status, local agent folders (.cursor/, .gemini/, .agents/, etc.), .bak files, and dev notes should be ignored."
 
 ask_yes_no "Configure your project's .gitignore for LEAP?" "y" "Appends standard LEAP and AI agent directories to your repository's .gitignore file." "$OVERRIDE_GITIGNORE"
 if [ "$PROMPT_RESULT" = "y" ]; then

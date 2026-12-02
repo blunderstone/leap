@@ -6,6 +6,7 @@ exclude:
   - "htmlcov/"
   - "check-md/htmlcov/"
   - ".gemini/"
+  - ".agents/"
   - ".claude/"
   - ".cursor/"
   - ".aider/"
