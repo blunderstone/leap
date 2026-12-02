@@ -19,6 +19,7 @@ coverage.xml
 
 # AI Agent projected rules directories
 .gemini/
+.agents/
 .cursor/
 .windsurf/
 .claude/

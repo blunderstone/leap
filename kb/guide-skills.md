@@ -1,7 +1,8 @@
 # LEAP Custom Agent Skills Guide
 
 **Author:** [F. Andy Seidl](https://www.linkedin.com/in/faseidl/)<br>
-**Date:** August 23, 2026
+**Date:** 2026-08-23<br>
+**Last Updated:** 2026-12-02
 
 ---
 
@@ -9,7 +10,7 @@
 
 In a Literate (Extended-by-Agent) Programming (LEAP) environment, custom instructions and rule configurations—collectively referred to as **Skills**—help standardize and coordinate workflows across multiple developer-assisting AI agent tools. 
 
-Because different AI assistants (such as Gemini CLI, Cursor, Windsurf, Claude Code, and Aider) consume custom rules in highly divergent, flat, or tool-specific folders, managing them individually leads to maintenance overhead and drift. 
+Because different AI assistants (such as Gemini CLI, Antigravity CLI (`agy`), Cursor, Windsurf, Claude Code, and Aider) consume custom rules in highly divergent, flat, or tool-specific folders, managing them individually leads to maintenance overhead and drift. 
 
 To solve this while remaining fully portable and ready for future MCP (Model Context Protocol) server migrations, this project utilizes a **Canonical Source of Truth** architecture:
 
@@ -33,7 +34,8 @@ You can also run, refresh, or override skill installation directly using the Pyt
 # Link all skills to all active agent target directories (default: relative symlinks)
 python3 scripts/install-skills.py all
 
-# Link skills to a specific agent target (e.g., cursor)
+# Link skills to a specific agent target (e.g., agy / antigravity, or cursor)
+python3 scripts/install-skills.py agy
 python3 scripts/install-skills.py cursor
 
 # Copy skill files physically (no symlinks) instead of linking them
@@ -46,13 +48,14 @@ python3 scripts/install-skills.py all --copy
 
 The installer projects rules into each target agent's expected path using its default file extension:
 
-| Agent Target                 | Rule Directory          | File Extension | Projection Mode     |
-|:-----------------------------|:------------------------|:---------------|:--------------------|
-| **Gemini CLI / Antigravity** | `.gemini/skills/`      | `SKILL.md`     | Nested Package      |
-| **Cursor**                   | `.cursor/rules/`        | `.mdc`         | Flat File Namespace |
-| **Windsurf**                 | `.windsurf/rules/`      | `.md`          | Flat File Namespace |
-| **Claude Code**              | `.claude/commands/`     | `.md`          | Flat File Namespace |
-| **Aider**                    | `.aider/prompts/`       | `.md`          | Flat File Namespace |
+| Agent Target                | CLI Target Name(s)   | Rule Directory      | File Extension | Projection Mode     |
+|:----------------------------|:---------------------|:--------------------|:---------------|:--------------------|
+| **Gemini CLI**              | `gemini`             | `.gemini/skills/`   | `SKILL.md`     | Nested Package      |
+| **Antigravity CLI (`agy`)** | `agy`, `antigravity` | `.agents/skills/`   | `SKILL.md`     | Nested Package      |
+| **Cursor**                  | `cursor`             | `.cursor/rules/`    | `.mdc`         | Flat File Namespace |
+| **Windsurf**                | `windsurf`           | `.windsurf/rules/`  | `.md`          | Flat File Namespace |
+| **Claude Code**             | `claude`             | `.claude/commands/` | `.md`          | Flat File Namespace |
+| **Aider**                   | `aider`              | `.aider/prompts/`   | `.md`          | Flat File Namespace |
 
 ---
 
