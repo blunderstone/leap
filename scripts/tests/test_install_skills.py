@@ -19,10 +19,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import io
 import os
 import sys
 import shutil
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -100,16 +102,20 @@ class TestInstallSkills(unittest.TestCase):
         skill_md.write_text("---\nname: leap-test\n---\n# Content", encoding="utf-8")
 
         # Run installation
-        install_skills_mod.install_skills(
-            target_agent="all", 
-            use_symlinks=True, 
-            repo_root=self.project_root, 
-            skills_dir=self.skills_dir
-        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            install_skills_mod.install_skills(
+                target_agent="all",
+                use_symlinks=True,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+        output = buf.getvalue()
 
         # Check projections for each agent
         agent_configs = {
             "gemini": self.project_root / ".gemini" / "skills" / "leap-test" / "SKILL.md",
+            "agy": self.project_root / ".agents" / "skills" / "leap-test" / "SKILL.md",
             "cursor": self.project_root / ".cursor" / "rules" / "leap-test.mdc",
             "windsurf": self.project_root / ".windsurf" / "rules" / "leap-test.md",
             "claude": self.project_root / ".claude" / "commands" / "leap-test.md",
@@ -117,7 +123,7 @@ class TestInstallSkills(unittest.TestCase):
         }
 
         for agent, target_file in agent_configs.items():
-            self.assertTrue(target_file.is_symlink(), f"Target {target_file} should be a symlink")
+            self.assertTrue(target_file.is_symlink(), f"Target {target_file} for '{agent}' should be a symlink")
             
             # Verify relative symlink resolves correctly
             resolved_path = Path(os.readlink(target_file))
@@ -125,6 +131,12 @@ class TestInstallSkills(unittest.TestCase):
             
             full_resolved = (target_file.parent / resolved_path).resolve()
             self.assertEqual(full_resolved, skill_md.resolve())
+
+        self.assertIn(
+            "Done: successfully installed 6 skill projections.",
+            output,
+            "Installing 'all' for 1 skill should produce exactly 6 projections without duplicating aliases"
+        )
 
     def test_install_skills_copy(self):
         """Should copy file contents directly when use_symlinks is False."""
@@ -135,16 +147,20 @@ class TestInstallSkills(unittest.TestCase):
         skill_md.write_text("---\nname: leap-test\n---\n# Content", encoding="utf-8")
 
         # Run installation in copy mode
-        install_skills_mod.install_skills(
-            target_agent="all", 
-            use_symlinks=False, 
-            repo_root=self.project_root, 
-            skills_dir=self.skills_dir
-        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            install_skills_mod.install_skills(
+                target_agent="all",
+                use_symlinks=False,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+        output = buf.getvalue()
 
         # Check physical file projections
         agent_configs = {
             "gemini": self.project_root / ".gemini" / "skills" / "leap-test" / "SKILL.md",
+            "agy": self.project_root / ".agents" / "skills" / "leap-test" / "SKILL.md",
             "cursor": self.project_root / ".cursor" / "rules" / "leap-test.mdc",
             "windsurf": self.project_root / ".windsurf" / "rules" / "leap-test.md",
             "claude": self.project_root / ".claude" / "commands" / "leap-test.md",
@@ -152,9 +168,15 @@ class TestInstallSkills(unittest.TestCase):
         }
 
         for agent, target_file in agent_configs.items():
-            self.assertTrue(target_file.exists())
-            self.assertFalse(target_file.is_symlink())
+            self.assertTrue(target_file.exists(), f"Copied target {target_file} for '{agent}' should exist")
+            self.assertFalse(target_file.is_symlink(), f"Copied target {target_file} for '{agent}' should not be a symlink")
             self.assertEqual(target_file.read_text(encoding="utf-8"), skill_md.read_text(encoding="utf-8"))
+
+        self.assertIn(
+            "Done: successfully installed 6 skill projections.",
+            output,
+            "Copying 'all' for 1 skill should produce exactly 6 projections without duplicating aliases"
+        )
 
     def test_install_selective_agent(self):
         """Should install only for the requested selective agent."""
@@ -238,6 +260,162 @@ class TestInstallSkills(unittest.TestCase):
         self.assertTrue(gemini_target.exists())
         self.assertFalse(gemini_target.is_symlink())
         self.assertEqual(gemini_target.read_text(encoding="utf-8"), skill_md.read_text(encoding="utf-8"))
+
+    def test_install_selective_agy(self):
+        """Should project relative symlinks only into .agents/skills/ when targeting agy."""
+        skill_dir = self.skills_dir / "leap-test"
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text("---\nname: leap-test\n---\n# Content", encoding="utf-8")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            install_skills_mod.install_skills(
+                target_agent="agy",
+                use_symlinks=True,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+
+        agy_target = self.project_root / ".agents" / "skills" / "leap-test" / "SKILL.md"
+        self.assertTrue(agy_target.is_symlink(), "Target .agents/skills/leap-test/SKILL.md should be a symlink")
+
+        resolved_path = Path(os.readlink(agy_target))
+        self.assertFalse(resolved_path.is_absolute(), f"Symlink target {resolved_path} should be relative")
+        self.assertEqual((agy_target.parent / resolved_path).resolve(), skill_md.resolve())
+
+        self.assertFalse((self.project_root / ".gemini").exists(), ".gemini/ should not be created when targeting agy")
+        self.assertFalse((self.project_root / ".cursor").exists(), ".cursor/ should not be created when targeting agy")
+        self.assertIn("Done: successfully installed 1 skill projections.", buf.getvalue())
+
+    def test_install_selective_antigravity_alias(self):
+        """Should resolve 'antigravity' alias cleanly to .agents/skills/."""
+        skill_dir = self.skills_dir / "leap-test"
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text("---\nname: leap-test\n---\n# Content", encoding="utf-8")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            install_skills_mod.install_skills(
+                target_agent="antigravity",
+                use_symlinks=True,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+
+        agy_target = self.project_root / ".agents" / "skills" / "leap-test" / "SKILL.md"
+        self.assertTrue(agy_target.is_symlink(), "Alias 'antigravity' should project symlink to .agents/skills/")
+
+        resolved_path = Path(os.readlink(agy_target))
+        self.assertFalse(resolved_path.is_absolute(), f"Symlink target {resolved_path} should be relative")
+        self.assertEqual((agy_target.parent / resolved_path).resolve(), skill_md.resolve())
+
+        self.assertFalse((self.project_root / ".gemini").exists(), ".gemini/ should not be created for antigravity alias")
+        self.assertFalse((self.project_root / ".cursor").exists(), ".cursor/ should not be created for antigravity alias")
+        self.assertIn("Done: successfully installed 1 skill projections.", buf.getvalue())
+
+    def test_install_comma_separated_gemini_and_agy(self):
+        """Should project cleanly for comma-separated 'gemini, agy' without creating unrelated dirs."""
+        skill_dir = self.skills_dir / "leap-test"
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text("---\nname: leap-test\n---\n# Content", encoding="utf-8")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            install_skills_mod.install_skills(
+                target_agent="gemini, agy",
+                use_symlinks=True,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+
+        gemini_target = self.project_root / ".gemini" / "skills" / "leap-test" / "SKILL.md"
+        agy_target = self.project_root / ".agents" / "skills" / "leap-test" / "SKILL.md"
+
+        self.assertTrue(gemini_target.is_symlink(), "Gemini target should be created")
+        self.assertTrue(agy_target.is_symlink(), "Antigravity target should be created")
+        self.assertFalse((self.project_root / ".cursor").exists(), ".cursor/ should not be created")
+        self.assertIn("Done: successfully installed 2 skill projections.", buf.getvalue())
+
+    def test_install_deduplicates_agy_and_antigravity_aliases(self):
+        """Should deduplicate 'agy, antigravity' so each skill is projected into .agents/skills/ only once."""
+        skill_dir = self.skills_dir / "leap-test"
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text("---\nname: leap-test\n---\n# Content", encoding="utf-8")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            install_skills_mod.install_skills(
+                target_agent="agy, antigravity",
+                use_symlinks=True,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+        output = buf.getvalue()
+
+        agy_target = self.project_root / ".agents" / "skills" / "leap-test" / "SKILL.md"
+        self.assertTrue(agy_target.is_symlink(), "Target .agents/skills/leap-test/SKILL.md should be a symlink")
+        self.assertEqual(
+            output.count("[agy] Linked leap-test/SKILL.md"),
+            1,
+            f"Expected exactly 1 projection line for agy, got output:\n{output}"
+        )
+        self.assertIn(
+            "Done: successfully installed 1 skill projections.",
+            output,
+            "Deduplicated alias list should report exactly 1 installed projection"
+        )
+
+    def test_install_skills_overwrite_agy(self):
+        """Should cleanly overwrite an existing agy symlink with a physical copy."""
+        skill_dir = self.skills_dir / "leap-test"
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text("---\nname: leap-test\n---\n# Original", encoding="utf-8")
+
+        with redirect_stdout(io.StringIO()):
+            install_skills_mod.install_skills(
+                target_agent="agy",
+                use_symlinks=True,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+        agy_target = self.project_root / ".agents" / "skills" / "leap-test" / "SKILL.md"
+        self.assertTrue(agy_target.is_symlink())
+
+        skill_md.write_text("---\nname: leap-test\n---\n# Updated", encoding="utf-8")
+
+        with redirect_stdout(io.StringIO()):
+            install_skills_mod.install_skills(
+                target_agent="agy",
+                use_symlinks=False,
+                repo_root=self.project_root,
+                skills_dir=self.skills_dir
+            )
+        self.assertTrue(agy_target.exists())
+        self.assertFalse(agy_target.is_symlink())
+        self.assertEqual(agy_target.read_text(encoding="utf-8"), skill_md.read_text(encoding="utf-8"))
+
+    def test_install_unknown_agent_lists_agy_and_antigravity(self):
+        """Should exit non-zero for an unknown agent and mention agy and antigravity in supported output."""
+        buf = io.StringIO()
+        with self.assertRaises(SystemExit) as cm:
+            with redirect_stdout(buf):
+                install_skills_mod.install_skills(
+                    target_agent="unknown-agent",
+                    use_symlinks=True,
+                    repo_root=self.project_root,
+                    skills_dir=self.skills_dir
+                )
+        output = buf.getvalue()
+
+        self.assertEqual(cm.exception.code, 1, "Unknown agent should exit with status code 1")
+        self.assertIn("Unknown agent 'unknown-agent'", output)
+        self.assertIn("agy", output, f"Error output should list 'agy': {output}")
+        self.assertIn("antigravity", output, f"Error output should list 'antigravity': {output}")
 
 
 if __name__ == "__main__":
