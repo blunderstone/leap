@@ -151,10 +151,10 @@ Keeping `setup-leap.sh` changes isolated in Phase 2 allows focused shell-level T
 
 ### Success Criteria
 
-- [ ] Root `.gitignore` and `.check-md.yml` include `.agents/` alongside existing projected agent directories.
-- [ ] `kb/guide-skills.md` clearly documents `.agents/skills/` for Antigravity CLI (`agy`) separately from `.gemini/skills/` for Gemini CLI and passes `check-md` with 0 violations.
-- [ ] Local `.agents/skills/` symlinks resolve cleanly to `.skills/<skill>/SKILL.md` and remain untracked/ignored in `git status`.
-- [ ] `scripts/run-all-checks.sh` passes completely with 0 failures.
+- [x] Root `.gitignore` and `.check-md.yml` include `.agents/` alongside existing projected agent directories.
+- [x] `kb/guide-skills.md` clearly documents `.agents/skills/` for Antigravity CLI (`agy`) separately from `.gemini/skills/` for Gemini CLI and passes `check-md` with 0 violations.
+- [x] Local `.agents/skills/` symlinks resolve cleanly to `.skills/<skill>/SKILL.md` and remain untracked/ignored in `git status`.
+- [x] `scripts/run-all-checks.sh` passes completely with 0 failures.
 
 ### Explicitly Deferred
 

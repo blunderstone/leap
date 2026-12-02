@@ -76,10 +76,10 @@ This feature closes that gap with first-class `agy` skill projection support. It
 
 - [x] `scripts/install-skills.py` projects skills to `.agents/skills/<skill-name>/SKILL.md` for `agy`, `antigravity`, and `all` in both symlink and `--copy` modes without duplicate projections.
 - [x] `scripts/setup-leap.sh` supports `--agy`, includes `agy` alongside `gemini` in `INSTALLED_AGENTS` when Gemini & Antigravity is enabled, and appends `"/.agents/"` in `configure_gitignore()`.
-- [ ] Root `.gitignore` and `.check-md.yml` include `.agents/` consistently with other projected agent directories.
-- [ ] `kb/guide-skills.md` clearly documents `.agents/skills/` for Antigravity CLI (`agy`) alongside `.gemini/skills/` for Gemini CLI.
+- [x] Root `.gitignore` and `.check-md.yml` include `.agents/` consistently with other projected agent directories.
+- [x] `kb/guide-skills.md` clearly documents `.agents/skills/` for Antigravity CLI (`agy`) alongside `.gemini/skills/` for Gemini CLI.
 - [x] Unit tests in `scripts/tests/test_install_skills.py` and shell tests in `scripts/tests/test_setup_flags.sh` thoroughly verify the new behavior.
-- [ ] `scripts/run-all-checks.sh` passes with zero failures, including `check-md` validation across all modified and created Markdown files.
+- [x] `scripts/run-all-checks.sh` passes with zero failures, including `check-md` validation across all modified and created Markdown files.
 
 ## Constraints
 
