@@ -104,10 +104,10 @@ This plan implements first-class Google Antigravity CLI (`agy`) skill projection
 
 ### Success Criteria
 
-- [ ] `scripts/setup-leap.sh --help` documents `--agy`.
-- [ ] Running `setup-leap.sh` with Gemini & Antigravity enabled (`--gemini`, `--agy`, `--yes`, or interactive default) writes `GEMINI.md` and projects skills into both `.gemini/skills/` and `.agents/skills/`.
-- [ ] `configure_gitignore()` in `scripts/setup-leap.sh` appends root-anchored `"/.agents/"` idempotently.
-- [ ] All shell tests in `scripts/tests/test_setup_flags.sh` pass with zero regressions.
+- [x] `scripts/setup-leap.sh --help` documents `--agy`.
+- [x] Running `setup-leap.sh` with Gemini & Antigravity enabled (`--gemini`, `--agy`, `--yes`, or interactive default) writes `GEMINI.md` and projects skills into both `.gemini/skills/` and `.agents/skills/`.
+- [x] `configure_gitignore()` in `scripts/setup-leap.sh` appends root-anchored `"/.agents/"` idempotently.
+- [x] All shell tests in `scripts/tests/test_setup_flags.sh` pass with zero regressions.
 
 ### Explicitly Deferred
 
