@@ -1,17 +1,17 @@
 ---
 name: leap-start
 description: Automates starting a new LEAP feature branch, creating feature folder, drafting goals.md, and establishing strict milestone/TDD commit guidelines.
-version: 1.1.0
+version: 1.2.0
 parameters:
 
   - name: feature_name
     type: string
-    description: Name of the feature branch (e.g., custom-skill-loader)
+    description: Name of the feature branch (e.g., custom-skill-loader). May be derived from an existing fresh <username>/<feature-name> worktree branch if omitted.
     required: true
 
   - name: username
     type: string
-    description: GitHub/author username
+    description: GitHub/author username. May be derived from an existing fresh <username>/<feature-name> worktree branch if omitted.
     required: true
 
 ---
@@ -28,9 +28,26 @@ This skill guides AI coding agents in launching new work in a unified, standard 
 
 ## Operational Workflow
 
-1. **Verify Branch State:** Ensure the working directory is clean. Check out the latest base development branch (such as `main`, `dev`, or `develop`) and pull updates.
-2. **Checkout Branch:** Create and switch to the new feature branch:
-   - Branch format: `<username>/<feature-name>` (e.g., `faseidl/skill-staging-infrastructure`).
+1. **Detect Workspace Mode & Verify Clean State:**
+   - Ensure the working directory is clean (`git status --porcelain` is empty). If there are uncommitted changes, halt and alert the user before proceeding.
+   - Determine whether the current workspace is a **linked Git worktree** or a **standard (primary) checkout** by comparing `git rev-parse --git-dir` and `git rev-parse --git-common-dir` from the repository root (or comparing their resolved/normalized paths if invoked from a subdirectory):
+     - If they **differ**, the workspace is a **linked Git worktree**.
+     - If they **match**, the workspace is a **standard (primary) checkout** (this also distinguishes linked worktrees from Git submodules, where both values match).
+2. **Prepare or Adopt Feature Branch:** Follow the case matching your workspace mode (branch format: `<username>/<feature-name>`, e.g., `faseidl/skill-staging-infrastructure`). **Never** run `git checkout <base>` inside a linked worktree.
+   - **Case A — Linked Worktree (Already on a Fresh `<username>/<feature-name>` Branch):** Applies when running inside a linked worktree already positioned on the target `<username>/<feature-name>` branch (or on a `<username>/<feature-name>` branch when those parameters were not explicitly provided).
+     - Run `git fetch origin` (never `git checkout <base>`).
+     - Identify the remote base ref (`origin/<base>`, such as `origin/main`, `origin/dev`, or `origin/develop`).
+     - Verify the branch is freshly initialized: `0` commits ahead of `origin/<base>` (`git rev-list --count origin/<base>..HEAD` equals `0`) and no existing `kb/feature/<username>/<feature-name>/` directory.
+     - If the branch is **not** fresh (commits ahead of `origin/<base>` or `kb/feature/<username>/<feature-name>/` already exists), **halt and alert the user** rather than overwriting or duplicating work.
+     - If behind `origin/<base>`, fast-forward via `git merge --ff-only origin/<base>`.
+     - Adopt the current branch (deriving `<username>` and `<feature-name>` from it if not explicitly provided) and proceed directly to Step 3.
+   - **Case B — Linked Worktree (Detached `HEAD` or Different Branch):** Applies when running inside a linked worktree on a detached `HEAD` or a branch other than the target `<username>/<feature-name>`.
+     - Run `git fetch origin` (never `git checkout <base>`).
+     - Identify the remote base ref (`origin/<base>`, such as `origin/main`, `origin/dev`, or `origin/develop`).
+     - Create and switch to the new feature branch directly off the remote base ref: `git checkout -b <username>/<feature-name> origin/<base>`.
+   - **Case C — Standard (Primary) Checkout:** Preserve standard checkout behavior unchanged:
+     - Check out the latest base development branch (such as `main`, `dev`, or `develop`) and pull updates.
+     - Create and switch to the new feature branch: `git checkout -b <username>/<feature-name>`.
 3. **Initialize Feature Directory:** Create the feature branch folder in the knowledge base:
    - Path: `kb/feature/<username>/<feature-name>/`
 4. **Draft Goals Document:** Create `kb/feature/<username>/<feature-name>/goals.md` by populating the canonical template (`kb/template-goals.md`). Fill out all relevant details (Quick Summary, Objectives, Functional and Non-Functional Requirements, Testing Requirements, Success Criteria).
@@ -65,7 +82,7 @@ During execution, you must output clear, structured messages at key milestones:
 
 ### Output 1: Bootstrapped & Goals Drafted (First Turn)
 
-Print this immediately after checking out the branch, creating the feature folder, and drafting `goals.md` (Step 4):
+Print this immediately after preparing or adopting the branch, creating the feature folder, and drafting `goals.md` (Step 4):
 
 ```
 [leap-start] Successfully bootstrapped new feature branch!
@@ -75,6 +92,12 @@ Print this immediately after checking out the branch, creating the feature folde
 - Goals Drafted: kb/feature/<username>/<feature-name>/goals.md
 
 ==> Action Required: Please review the drafted goals.md file. Reply with your approval to proceed to drafting the implementation plan.
+```
+
+When adopting an existing fresh worktree branch (Step 2, Case A), replace the `Branch Created` line with:
+
+```
+- Branch Adopted: <username>/<feature-name> (existing fresh worktree branch)
 ```
 
 ### Output 2: Planning Approved & Committed (Final Turn)
