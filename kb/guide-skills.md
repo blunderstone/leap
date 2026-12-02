@@ -88,6 +88,7 @@ The workspace includes a standard suite of custom skills designed to enforce a h
 
 * **Trigger:** "/leap-start" or "start a new feature branch for X".
 * **What it does:** Automates the planning phase of a feature. It switches to a clean branch, creates the corresponding knowledge base directory `kb/feature/<username>/<feature-name>/`, and drafts the `goals.md` requirements specification from its template.
+* **Worktree Support:** Works in both standard checkouts and linked Git worktrees—adopting a freshly initialized `<username>/<feature-name>` worktree branch or branching directly off `origin/<base>` without checking out local `<base>`.
 * **Review Gate:** Halts work and waits for human review and commit before drafting a phase-by-phase implementation `plan.md`.
 
 ### 2. `leap-dev` (Build Phase)
