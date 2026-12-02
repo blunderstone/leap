@@ -72,11 +72,11 @@ This plan enhances the canonical `leap-dev` skill (`.skills/leap-dev/SKILL.md`) 
 
 ### Success Criteria
 
-- [ ] `.skills/leap-dev/SKILL.md` frontmatter is bumped to `version: 1.1.0` with `check-md`-compliant formatting.
-- [ ] Step 5 specifies the mandatory post-GREEN review, the 6-dimension language-neutral checklist, the behavior-preserving/phase-scoped guardrail, the human-gated `refactor(<module>): ...` commit path, and the explicit no-refactor rationale gate.
-- [ ] Context & Purpose, Constraints & Rules (including Atomic Commits and TDD Exceptions), and Output Schema / Format are internally consistent and preserve all existing safeguards.
-- [ ] All 6 projected agent targets resolve cleanly to `.skills/leap-dev/SKILL.md`.
-- [ ] `check-md .skills/leap-dev/SKILL.md` reports 0 violations and `scripts/tests/test_install_skills.py` passes.
+- [x] `.skills/leap-dev/SKILL.md` frontmatter is bumped to `version: 1.1.0` with `check-md`-compliant formatting.
+- [x] Step 5 specifies the mandatory post-GREEN review, the 6-dimension language-neutral checklist, the behavior-preserving/phase-scoped guardrail, the human-gated `refactor(<module>): ...` commit path, and the explicit no-refactor rationale gate.
+- [x] Context & Purpose, Constraints & Rules (including Atomic Commits and TDD Exceptions), and Output Schema / Format are internally consistent and preserve all existing safeguards.
+- [x] All 6 projected agent targets resolve cleanly to `.skills/leap-dev/SKILL.md`.
+- [x] `check-md .skills/leap-dev/SKILL.md` reports 0 violations and `scripts/tests/test_install_skills.py` passes.
 
 ### Explicitly Deferred
 

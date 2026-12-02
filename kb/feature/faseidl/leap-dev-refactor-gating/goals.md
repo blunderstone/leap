@@ -69,13 +69,13 @@ In practice, AI coding agents routinely jump directly from a passing GREEN commi
 
 ## Success Criteria
 
-- [ ] `.skills/leap-dev/SKILL.md` includes a mandatory post-GREEN refactoring review backed by a compact, language-neutral 6-dimension checklist (cohesion/SRP, clarity/naming/magic values, duplication, resource hygiene, error boundaries, and dead code/test hygiene) and a behavior-preserving scope guardrail.
-- [ ] `.skills/leap-dev/SKILL.md` defines a standardized human-gated REFACTOR commit (`refactor(<module>): ...`) that verifies green tests, preserved coverage, and zero linter/check failures before committing.
-- [ ] `.skills/leap-dev/SKILL.md` includes an explicit no-refactor decision gate requiring checklist verification and a brief documented rationale before proceeding to phase completion when no refactoring is needed.
-- [ ] Context, Constraints & Rules (including Atomic Commits), and Output Schema in `.skills/leap-dev/SKILL.md` are internally consistent with the full RED-GREEN-REFACTOR loop and preserve all existing safeguards.
-- [ ] Skill `version` in `.skills/leap-dev/SKILL.md` YAML frontmatter is bumped from `1.0.0` to `1.1.0`.
+- [x] `.skills/leap-dev/SKILL.md` includes a mandatory post-GREEN refactoring review backed by a compact, language-neutral 6-dimension checklist (cohesion/SRP, clarity/naming/magic values, duplication, resource hygiene, error boundaries, and dead code/test hygiene) and a behavior-preserving scope guardrail.
+- [x] `.skills/leap-dev/SKILL.md` defines a standardized human-gated REFACTOR commit (`refactor(<module>): ...`) that verifies green tests, preserved coverage, and zero linter/check failures before committing.
+- [x] `.skills/leap-dev/SKILL.md` includes an explicit no-refactor decision gate requiring checklist verification and a brief documented rationale before proceeding to phase completion when no refactoring is needed.
+- [x] Context, Constraints & Rules (including Atomic Commits), and Output Schema in `.skills/leap-dev/SKILL.md` are internally consistent with the full RED-GREEN-REFACTOR loop and preserve all existing safeguards.
+- [x] Skill `version` in `.skills/leap-dev/SKILL.md` YAML frontmatter is bumped from `1.0.0` to `1.1.0`.
 - [ ] `kb/guide-skills.md` is updated to reflect the deliberate RED-GREEN-REFACTOR review and gating workflow in `leap-dev`.
-- [ ] All projected agent skill targets (`.gemini/skills/`, `.agents/skills/`, `.claude/commands/`, `.cursor/rules/`, `.windsurf/rules/`, `.aider/prompts/`) remain properly linked to `.skills/leap-dev/SKILL.md`.
+- [x] All projected agent skill targets (`.gemini/skills/`, `.agents/skills/`, `.claude/commands/`, `.cursor/rules/`, `.windsurf/rules/`, `.aider/prompts/`) remain properly linked to `.skills/leap-dev/SKILL.md`.
 - [ ] `scripts/run-all-checks.sh` (including `check-md` and all existing test suites) passes with zero failures.
 
 ## Constraints
