@@ -44,6 +44,7 @@ else
   FAIL=$((FAIL+1))
   echo "  FAIL --help output missing key sections: $out"
 fi
+assert_contains "--help output documents --agy" "$out" "--agy"
 
 # Test 2: Non-interactive --no mode (rejects everything)
 echo "Testing setup-leap.sh --no (non-interactive, stdin from /dev/null)..."
@@ -147,6 +148,69 @@ set -e
 assert_exit_code "Interactive setup with custom username exits with 0" 0 "$code"
 cfg_user=$(git config leap.user || echo "")
 assert_equals "Saves sanitized custom username from interactive prompt" "custom.user_7" "$cfg_user"
+
+# Test 9: --no --gemini --skills projects both .gemini/skills/ and .agents/skills/
+echo "Testing setup-leap.sh --no --gemini --skills projects both gemini and agy skills..."
+rm -rf CLAUDE.md GEMINI.md .cursorrules .gemini .agents .claude .cursor .windsurf .aider
+set +e
+out=$(bash scripts/setup-leap.sh --no --gemini --skills < /dev/null 2>&1)
+code=$?
+set -e
+assert_exit_code "--no --gemini --skills exits with 0" 0 "$code" "$out"
+assert_exists "GEMINI.md" "GEMINI.md"
+assert_absent "CLAUDE.md" "CLAUDE.md"
+assert_absent ".cursorrules" ".cursorrules"
+assert_exists ".gemini/skills/leap-start/SKILL.md" ".gemini/skills/leap-start/SKILL.md"
+assert_exists ".agents/skills/leap-start/SKILL.md" ".agents/skills/leap-start/SKILL.md"
+gemini_rel_symlink="false"
+if [ -L ".gemini/skills/leap-start/SKILL.md" ] && [[ "$(readlink ".gemini/skills/leap-start/SKILL.md")" != /* ]]; then
+  gemini_rel_symlink="true"
+fi
+assert_true ".gemini/skills/leap-start/SKILL.md is a relative symlink" "$gemini_rel_symlink"
+agy_rel_symlink="false"
+if [ -L ".agents/skills/leap-start/SKILL.md" ] && [[ "$(readlink ".agents/skills/leap-start/SKILL.md")" != /* ]]; then
+  agy_rel_symlink="true"
+fi
+assert_true ".agents/skills/leap-start/SKILL.md is a relative symlink" "$agy_rel_symlink"
+
+# Test 10: --no --agy --skills configures GEMINI.md and projects agy and gemini skills
+echo "Testing setup-leap.sh --no --agy --skills..."
+rm -rf CLAUDE.md GEMINI.md .cursorrules .gemini .agents .claude .cursor .windsurf .aider
+set +e
+out=$(bash scripts/setup-leap.sh --no --agy --skills < /dev/null 2>&1)
+code=$?
+set -e
+assert_exit_code "--no --agy --skills exits with 0" 0 "$code" "$out"
+assert_exists "GEMINI.md" "GEMINI.md"
+assert_absent "CLAUDE.md" "CLAUDE.md"
+assert_absent ".cursorrules" ".cursorrules"
+assert_exists ".agents/skills/leap-start/SKILL.md" ".agents/skills/leap-start/SKILL.md"
+assert_exists ".gemini/skills/leap-start/SKILL.md" ".gemini/skills/leap-start/SKILL.md"
+agy_flag_rel_symlink="false"
+if [ -L ".agents/skills/leap-start/SKILL.md" ] && [[ "$(readlink ".agents/skills/leap-start/SKILL.md")" != /* ]]; then
+  agy_flag_rel_symlink="true"
+fi
+assert_true ".agents/skills/leap-start/SKILL.md is a relative symlink via --agy" "$agy_flag_rel_symlink"
+
+# Test 11: --no --gitignore appends /.agents/ idempotently
+echo "Testing setup-leap.sh --no --gitignore appends /.agents/ idempotently..."
+rm -f .gitignore .gitignore.bak
+set +e
+out=$(bash scripts/setup-leap.sh --no --gitignore < /dev/null 2>&1)
+code=$?
+set -e
+assert_exit_code "First --no --gitignore run exits with 0" 0 "$code" "$out"
+assert_exists ".gitignore" ".gitignore"
+agents_count_1=$(grep -cFx "/.agents/" .gitignore || true)
+assert_equals "First run adds /.agents/ once to .gitignore" "1" "$agents_count_1"
+
+set +e
+out=$(bash scripts/setup-leap.sh --no --gitignore < /dev/null 2>&1)
+code=$?
+set -e
+assert_exit_code "Second --no --gitignore run exits with 0" 0 "$code" "$out"
+agents_count_2=$(grep -cFx "/.agents/" .gitignore || true)
+assert_equals "Second run preserves /.agents/ idempotently (count remains 1)" "1" "$agents_count_2"
 
 echo ""
 echo "Test summary: PASS=$PASS FAIL=$FAIL"
