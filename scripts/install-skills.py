@@ -3,7 +3,7 @@
 install-skills.py — Installs skills from canonical .skills/ into agent directories.
 
 Installs skills from canonical .skills/<skill-name>/SKILL.md into agent directories.
-Supports: gemini, cursor, windsurf, claude, aider, all
+Supports: gemini, agy (alias: antigravity), cursor, windsurf, claude, aider, all
 Supports submodule consumption via --repo-root and --skills-dir.
 
 Author: F. Andy Seidl (https://www.linkedin.com/in/faseidl/)
@@ -67,6 +67,10 @@ def install_skills(target_agent: str = "all", use_symlinks: bool = True, repo_ro
             "dir": repo_root / ".gemini" / "skills",
             "nested": True,
         },
+        "agy": {
+            "dir": repo_root / ".agents" / "skills",
+            "nested": True,
+        },
         "cursor": {
             "dir": repo_root / ".cursor" / "rules",
             "ext": ".mdc",
@@ -85,18 +89,25 @@ def install_skills(target_agent: str = "all", use_symlinks: bool = True, repo_ro
         }
     }
 
+    agent_aliases = {
+        "antigravity": "agy",
+    }
+
     # Normalize target_agent input
     target_agent = target_agent.lower().strip()
-    
+
     if target_agent == "all":
         targets = list(agent_configs.keys())
     else:
-        targets = [t.strip() for t in target_agent.split(",") if t.strip()]
+        raw_targets = [t.strip() for t in target_agent.split(",") if t.strip()]
+        targets = list(dict.fromkeys(agent_aliases.get(t, t) for t in raw_targets))
 
     # Validate target agent selection
     for agent in targets:
         if agent not in agent_configs:
-            print(f"Error: Unknown agent '{agent}'. Supported: {', '.join(agent_configs.keys())}, all")
+            supported = ", ".join(agent_configs.keys())
+            aliases = ", ".join(agent_aliases.keys())
+            print(f"Error: Unknown agent '{agent}'. Supported: {supported}, all (aliases: {aliases})")
             sys.exit(1)
 
     # Clean up old legacy paths if present
