@@ -53,10 +53,10 @@ This plan implements first-class Google Antigravity CLI (`agy`) skill projection
 
 ### Success Criteria
 
-- [ ] `scripts/install-skills.py` projects skills to `.agents/skills/<skill-name>/SKILL.md` for `agy`, `antigravity`, and `all` in both symlink and `--copy` modes.
-- [ ] Running `all` or `agy,antigravity` projects each skill into `.agents/skills/` exactly once without duplicate writes or inflated projection counts.
-- [ ] Module docstring and unknown-agent error output in `scripts/install-skills.py` list `agy` (and `antigravity`).
-- [ ] All unit tests in `scripts/tests/test_install_skills.py` pass with zero regressions.
+- [x] `scripts/install-skills.py` projects skills to `.agents/skills/<skill-name>/SKILL.md` for `agy`, `antigravity`, and `all` in both symlink and `--copy` modes.
+- [x] Running `all` or `agy,antigravity` projects each skill into `.agents/skills/` exactly once without duplicate writes or inflated projection counts.
+- [x] Module docstring and unknown-agent error output in `scripts/install-skills.py` list `agy` (and `antigravity`).
+- [x] All unit tests in `scripts/tests/test_install_skills.py` pass with zero regressions.
 
 ### Explicitly Deferred
 
