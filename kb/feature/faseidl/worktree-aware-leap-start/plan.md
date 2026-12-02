@@ -113,9 +113,9 @@ This plan updates `.skills/leap-start/SKILL.md` to make `leap-start` linked Git 
 
 ### Success Criteria
 
-- [ ] `kb/guide-skills.md` reviewed and updated cleanly, passing `check-md` with 0 violations.
-- [ ] All 4 empirical Git worktree and primary-checkout verification scenarios succeed with expected outcomes using the exact documented commands.
-- [ ] `scripts/run-all-checks.sh` passes completely with 0 errors or violations.
+- [x] `kb/guide-skills.md` reviewed and updated cleanly, passing `check-md` with 0 violations.
+- [x] All 4 empirical Git worktree and primary-checkout verification scenarios succeed with expected outcomes using the exact documented commands.
+- [x] `scripts/run-all-checks.sh` passes completely with 0 errors or violations.
 
 ### Explicitly Deferred
 
