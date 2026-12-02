@@ -65,11 +65,11 @@ This plan updates `.skills/leap-start/SKILL.md` to make `leap-start` linked Git 
 
 ### Success Criteria
 
-- [ ] `.skills/leap-start/SKILL.md` frontmatter updated to `version: 1.2.0` with `check-md`-compliant formatting.
-- [ ] Steps 1–2 clearly and unambiguously specify linked-worktree detection, fresh branch adoption, detached-HEAD/other-branch creation off `origin/<base>`, and unchanged standard checkout behavior.
-- [ ] Output 1 clearly distinguishes between a newly created branch and an adopted fresh worktree branch.
-- [ ] All projected agent skill symlinks remain valid and resolve to `.skills/leap-start/SKILL.md`.
-- [ ] `check-md .skills/leap-start/SKILL.md` reports 0 violations and `scripts/tests/test_install_skills.py` passes.
+- [x] `.skills/leap-start/SKILL.md` frontmatter updated to `version: 1.2.0` with `check-md`-compliant formatting.
+- [x] Steps 1–2 clearly and unambiguously specify linked-worktree detection, fresh branch adoption, detached-HEAD/other-branch creation off `origin/<base>`, and unchanged standard checkout behavior.
+- [x] Output 1 clearly distinguishes between a newly created branch and an adopted fresh worktree branch.
+- [x] All projected agent skill symlinks remain valid and resolve to `.skills/leap-start/SKILL.md`.
+- [x] `check-md .skills/leap-start/SKILL.md` reports 0 violations and `scripts/tests/test_install_skills.py` passes.
 
 ### Explicitly Deferred
 
