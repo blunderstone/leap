@@ -71,14 +71,14 @@ All other LEAP skills (`leap-dev`, `leap-handoff`, `leap-resume`, `leap-finish`,
 
 ## Success Criteria
 
-- [ ] `.skills/leap-start/SKILL.md` documents linked-worktree detection and safe branching off `origin/<base>` without running `git checkout <base>`.
-- [ ] `.skills/leap-start/SKILL.md` cleanly handles adopting a fresh pre-created `<username>/<feature-name>` worktree branch (including `git fetch origin`, freshness check, fast-forward if behind, and deriving `<username>`/`<feature-name>` if omitted).
-- [ ] Standard (non-worktree) checkout behavior in `.skills/leap-start/SKILL.md` remains 100% unchanged.
-- [ ] Output 1 clearly distinguishes whether the branch was newly created or adopted from an existing fresh worktree branch.
-- [ ] Skill `version` in `.skills/leap-start/SKILL.md` YAML frontmatter is bumped appropriately (`1.2.0`).
-- [ ] All projected agent skill symlinks remain valid and resolve to `.skills/leap-start/SKILL.md`.
-- [ ] Documented git command sequences are verified in linked-worktree and primary-checkout test scenarios.
-- [ ] `scripts/run-all-checks.sh` (including `check-md` and all existing test suites) passes with zero failures.
+- [x] `.skills/leap-start/SKILL.md` documents linked-worktree detection and safe branching off `origin/<base>` without running `git checkout <base>`.
+- [x] `.skills/leap-start/SKILL.md` cleanly handles adopting a fresh pre-created `<username>/<feature-name>` worktree branch (including `git fetch origin`, freshness check, fast-forward if behind, and deriving `<username>`/`<feature-name>` if omitted).
+- [x] Standard (non-worktree) checkout behavior in `.skills/leap-start/SKILL.md` remains 100% unchanged.
+- [x] Output 1 clearly distinguishes whether the branch was newly created or adopted from an existing fresh worktree branch.
+- [x] Skill `version` in `.skills/leap-start/SKILL.md` YAML frontmatter is bumped appropriately (`1.2.0`).
+- [x] All projected agent skill symlinks remain valid and resolve to `.skills/leap-start/SKILL.md`.
+- [x] Documented git command sequences are verified in linked-worktree and primary-checkout test scenarios.
+- [x] `scripts/run-all-checks.sh` (including `check-md` and all existing test suites) passes with zero failures.
 
 ## Constraints
 
