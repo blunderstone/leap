@@ -127,10 +127,10 @@ This plan wires `.check-md.yml` `rules:` and `scoring:` configuration settings e
 
 ### Success Criteria
 
-- [ ] `MarkdownChecker(config=...)` filters disabled rules and applies configured `Severity` (`ERROR`, `WARNING`, `INFO`) across all five rules while preserving backward compatibility when `config=None`.
-- [ ] `FileFixer(strategy=..., config=...)` never modifies disabled-rule violations in `preview_fixes()`, `CONSERVATIVE` mode, or multi-pass `AGGRESSIVE` mode.
-- [ ] All unit tests in `test_checker.py`, `test_fixer.py`, and the full existing suite pass with zero regressions.
-- [ ] Cumulative coverage on `checker.py` and `fixer.py` meets or exceeds 90%.
+- [x] `MarkdownChecker(config=...)` filters disabled rules and applies configured `Severity` (`ERROR`, `WARNING`, `INFO`) across all five rules while preserving backward compatibility when `config=None`.
+- [x] `FileFixer(strategy=..., config=...)` never modifies disabled-rule violations in `preview_fixes()`, `CONSERVATIVE` mode, or multi-pass `AGGRESSIVE` mode.
+- [x] All unit tests in `test_checker.py`, `test_fixer.py`, and the full existing suite pass with zero regressions.
+- [x] Cumulative coverage on `checker.py` and `fixer.py` meets or exceeds 90%.
 
 ### Explicitly Deferred
 
