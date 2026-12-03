@@ -41,3 +41,44 @@ jobs:
         run: |
           chmod +x scripts/run-all-checks.sh
           ./scripts/run-all-checks.sh
+
+  validate-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      NO_COLOR: "1"
+      FORCE_COLOR: "0"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Ensure python3 shim on PATH for Git Bash
+        run: |
+          if ! command -v python3 >/dev/null 2>&1 || ! python3 --version >/dev/null 2>&1; then
+            py_dir="$(dirname "$(command -v python)")"
+            cp "$py_dir/python.exe" "$py_dir/python3.exe"
+          fi
+          python3 --version
+
+      - name: Run assertion library tests
+        run: bash scripts/tests/test_assert_lib.sh
+
+      - name: Run setup-leap flag and subdirectory tests
+        run: bash scripts/tests/test_setup_flags.sh
+
+      - name: Run pre-commit-qmd hook tests
+        run: bash scripts/qmd/tests/pre-commit-qmd.test.sh
+
+      - name: Run qmd-config unit and layout tests
+        run: bash scripts/qmd/tests/qmd-config.test.sh
+
+      - name: Run Windows Git Bash integration tests
+        run: bash scripts/qmd/tests/windows-gitbash.test.sh
