@@ -1222,6 +1222,490 @@ class Rule5LabelValueSequences(Rule):
         return lines
 
 
+VALID_MATH_FLAVORS = frozenset({"commonmark", "github", "katex", "intellij"})
+STRICT_MATH_FLAVORS = frozenset({"katex", "intellij"})
+DEFAULT_MATH_FLAVOR = "github"
+
+
+class RuleDollarMathCollision(Rule):
+    """
+    MD-MATH-001: Detect unescaped non-math dollar signs ($) in Markdown prose.
+
+    Prevents LaTeX inline math parser collisions in math-aware renderers and IDEs
+    (GitHub, GitLab, IntelliJ IDEA, KaTeX, MathJax, MkDocs, Docusaurus) while
+    preserving fenced/indented code blocks, inline code spans, raw HTML/script/style
+    regions, display math ($$...$$), already-escaped \\$, and legitimate inline math.
+
+    Detects:
+    - Pattern A: Unescaped '$' pairs enclosing '&' (e.g., '$1/mo & $10/yr')
+    - Pattern B: Unescaped '$' followed by numeric currency values (e.g., '$10', '$1/mo')
+    - Pattern C: Odd count of unescaped '$' delimiters in a logical prose block
+    """
+
+    FENCE_OPEN_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+    FENCE_CLOSE_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")
+    DISPLAY_MATH_LINE_PATTERN = re.compile(r"^\s*\$\$\s*$")
+    INDENTED_CODE_PATTERN = re.compile(r"^(?: {4}|\t)")
+    LIST_ITEM_PATTERN = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+    HEADING_PATTERN = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+    HORIZONTAL_RULE_PATTERN = re.compile(r"^\s*(?:---+|\*\*\*+|___+)\s*$")
+    TABLE_ROW_PATTERN = re.compile(r"^\s*\|")
+    BLOCKQUOTE_PATTERN = re.compile(r"^\s*>")
+    SCRIPT_OPEN_PATTERN = re.compile(r"<script\b[^>]*>", re.IGNORECASE)
+    SCRIPT_CLOSE_PATTERN = re.compile(r"</script\s*>", re.IGNORECASE)
+    STYLE_OPEN_PATTERN = re.compile(r"<style\b[^>]*>", re.IGNORECASE)
+    STYLE_CLOSE_PATTERN = re.compile(r"</style\s*>", re.IGNORECASE)
+    INLINE_HTML_TAG_PATTERN = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?/?>")
+    CURRENCY_AFTER_DOLLAR_PATTERN = re.compile(r"\d+[\w.,/]*")
+
+    def __init__(
+        self,
+        severity: Severity = Severity.WARNING,
+        currency_detection: bool = True,
+        flavor_target: str = DEFAULT_MATH_FLAVOR,
+    ) -> None:
+        super().__init__(
+            rule_id="MD-MATH-001",
+            description="Escape non-math dollar signs ($) to prevent inline LaTeX math collisions",
+            severity=severity,
+        )
+        self.currency_detection = currency_detection
+        self.flavor_target = flavor_target.strip().lower()
+
+    def check_line(self, context: LineContext) -> list[Violation]:
+        """Not used - MD-MATH-001 overrides check_file() for block-level analysis."""
+        return []
+
+    def check_file(self, lines: list[str]) -> list[Violation]:
+        """Check entire file for unescaped dollar sign math collisions.
+
+        Tracks fenced code blocks, indented code blocks, multi-line HTML/script/style
+        blocks, display math blocks, inline code spans, and logical prose blocks
+        (paragraphs, list items, headings, blockquotes, and table rows).
+
+        Args:
+            lines: All lines in the file
+
+        Returns:
+            List of violations found
+        """
+        if self.flavor_target == "commonmark":
+            return []
+
+        violations: list[Violation] = []
+        prose_block: list[tuple[int, str, str, list[int]]] = []
+
+        in_fenced_code = False
+        fence_char = ""
+        fence_len = 0
+        in_display_math = False
+        in_indented_code = False
+        in_list = False
+        prev_blank = True
+        html_end_token: str | None = None
+
+        def flush_block() -> None:
+            if prose_block:
+                violations.extend(self._analyze_prose_block(prose_block))
+                prose_block.clear()
+
+        for i, raw_line in enumerate(lines):
+            line_num = i + 1
+            text = raw_line.rstrip("\r\n")
+
+            # 1. Fenced code block tracking
+            if in_fenced_code:
+                close_match = self.FENCE_CLOSE_PATTERN.match(text)
+                if (
+                    close_match
+                    and close_match.group(1)[0] == fence_char
+                    and len(close_match.group(1)) >= fence_len
+                ):
+                    in_fenced_code = False
+                    fence_char = ""
+                    fence_len = 0
+                prev_blank = False
+                continue
+
+            # 2. Multi-line display math block ($$ ... $$)
+            if in_display_math:
+                if self.DISPLAY_MATH_LINE_PATTERN.match(text):
+                    in_display_math = False
+                prev_blank = False
+                continue
+
+            # 3. Multi-line HTML (<script>, <style>, <!-- ... -->)
+            if html_end_token is not None:
+                masked_after_html, html_end_token = self._consume_multiline_html(
+                    text, html_end_token
+                )
+                if masked_after_html is None:
+                    prev_blank = False
+                    continue
+                text_for_inline = masked_after_html
+            else:
+                text_for_inline = text
+
+            # 4. Blank line resets paragraph / indented code state
+            if text_for_inline.strip() == "":
+                flush_block()
+                in_indented_code = False
+                prev_blank = True
+                continue
+
+            # 5. Opening fenced code block (backticks or tildes)
+            open_match = self.FENCE_OPEN_PATTERN.match(text_for_inline)
+            if open_match:
+                marker = open_match.group(1)
+                info = open_match.group(2)
+                if marker[0] == "~" or "`" not in info:
+                    flush_block()
+                    in_fenced_code = True
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    in_list = False
+                    in_indented_code = False
+                    prev_blank = False
+                    continue
+
+            # 6. Opening multi-line display math line ($$)
+            if self.DISPLAY_MATH_LINE_PATTERN.match(text_for_inline):
+                flush_block()
+                in_display_math = True
+                in_list = False
+                in_indented_code = False
+                prev_blank = False
+                continue
+
+            # 7. Indented code block (4+ spaces or leading tab when not inside a list)
+            is_indented = bool(self.INDENTED_CODE_PATTERN.match(text_for_inline))
+            if is_indented and (in_indented_code or (prev_blank and not in_list)):
+                flush_block()
+                in_indented_code = True
+                prev_blank = False
+                continue
+            in_indented_code = False
+
+            # 8. Block boundary detection for logical prose blocks (Pattern C)
+            is_list_item = bool(self.LIST_ITEM_PATTERN.match(text_for_inline))
+            is_heading = bool(self.HEADING_PATTERN.match(text_for_inline))
+            is_hr = bool(self.HORIZONTAL_RULE_PATTERN.match(text_for_inline))
+            is_table_row = bool(self.TABLE_ROW_PATTERN.match(text_for_inline))
+            is_blockquote = bool(self.BLOCKQUOTE_PATTERN.match(text_for_inline))
+
+            if is_hr:
+                flush_block()
+                in_list = False
+                prev_blank = False
+                continue
+
+            if is_list_item:
+                flush_block()
+                in_list = True
+            elif is_heading or is_table_row:
+                flush_block()
+                in_list = False
+            elif is_blockquote:
+                if prose_block and not self.BLOCKQUOTE_PATTERN.match(prose_block[-1][1]):
+                    flush_block()
+                in_list = False
+            elif prev_blank and not is_indented:
+                in_list = False
+
+            # 9. Mask inline ignored spans (code spans, HTML, display math, escapes)
+            masked_line, opened_html = self._mask_inline_ignored(text_for_inline)
+            if opened_html is not None:
+                html_end_token = opened_html
+
+            dollar_positions = [idx for idx, ch in enumerate(masked_line) if ch == "$"]
+            prose_block.append((line_num, raw_line, masked_line, dollar_positions))
+
+            # Headings and table rows are single-line logical blocks
+            if is_heading or is_table_row:
+                flush_block()
+
+            prev_blank = False
+
+        flush_block()
+        return violations
+
+    def _consume_multiline_html(
+        self, text: str, end_token: str
+    ) -> tuple[str | None, str | None]:
+        """Consume characters until a closing HTML delimiter on the current line."""
+        if end_token == "-->":
+            end_idx = text.find("-->")
+            if end_idx == -1:
+                return None, end_token
+            end_pos = end_idx + 3
+        elif end_token == "</script>":
+            match = self.SCRIPT_CLOSE_PATTERN.search(text)
+            if not match:
+                return None, end_token
+            end_pos = match.end()
+        else:
+            match = self.STYLE_CLOSE_PATTERN.search(text)
+            if not match:
+                return None, end_token
+            end_pos = match.end()
+
+        masked_prefix = " " * end_pos + text[end_pos:]
+        return masked_prefix, None
+
+    def _mask_inline_ignored(self, text: str) -> tuple[str, str | None]:
+        """Mask inline code spans, HTML, display math, and escaped '$' preserving offsets.
+
+        Args:
+            text: Single line without trailing newline
+
+        Returns:
+            Tuple of (same-length masked string, unclosed multi-line HTML end token or None)
+        """
+        n = len(text)
+        masked = list(text)
+        i = 0
+        opened_html: str | None = None
+
+        while i < n:
+            ch = text[i]
+
+            # Backslash escapes: consume pairs of backslashes so parity is exact
+            if ch == "\\" and i + 1 < n:
+                nxt = text[i + 1]
+                if nxt == "\\":
+                    i += 2
+                    continue
+                if nxt in ("$", "`"):
+                    masked[i] = " "
+                    masked[i + 1] = " "
+                    i += 2
+                    continue
+                i += 1
+                continue
+
+            # Inline code span (CommonMark exact backtick-count matching)
+            if ch == "`":
+                tick_end = i
+                while tick_end < n and text[tick_end] == "`":
+                    tick_end += 1
+                tick_len = tick_end - i
+                close_end = self._find_closing_backticks(text, tick_end, tick_len)
+                if close_end is not None:
+                    for pos in range(i, close_end):
+                        masked[pos] = " "
+                    i = close_end
+                    continue
+                i = tick_end
+                continue
+
+            # HTML comments, <script>, <style>, and generic inline HTML tags
+            if ch == "<":
+                if text.startswith("<!--", i):
+                    close_idx = text.find("-->", i + 4)
+                    if close_idx != -1:
+                        end_pos = close_idx + 3
+                        for pos in range(i, end_pos):
+                            masked[pos] = " "
+                        i = end_pos
+                        continue
+                    for pos in range(i, n):
+                        masked[pos] = " "
+                    opened_html = "-->"
+                    break
+
+                script_match = self.SCRIPT_OPEN_PATTERN.match(text, i)
+                if script_match:
+                    close_match = self.SCRIPT_CLOSE_PATTERN.search(text, script_match.end())
+                    if close_match:
+                        for pos in range(i, close_match.end()):
+                            masked[pos] = " "
+                        i = close_match.end()
+                        continue
+                    for pos in range(i, n):
+                        masked[pos] = " "
+                    opened_html = "</script>"
+                    break
+
+                style_match = self.STYLE_OPEN_PATTERN.match(text, i)
+                if style_match:
+                    close_match = self.STYLE_CLOSE_PATTERN.search(text, style_match.end())
+                    if close_match:
+                        for pos in range(i, close_match.end()):
+                            masked[pos] = " "
+                        i = close_match.end()
+                        continue
+                    for pos in range(i, n):
+                        masked[pos] = " "
+                    opened_html = "</style>"
+                    break
+
+                tag_match = self.INLINE_HTML_TAG_PATTERN.match(text, i)
+                if tag_match:
+                    for pos in range(i, tag_match.end()):
+                        masked[pos] = " "
+                    i = tag_match.end()
+                    continue
+
+            # Inline display math ($$ ... $$)
+            if ch == "$" and i + 1 < n and text[i + 1] == "$":
+                close_pos = self._find_closing_display_math(text, i + 2)
+                if close_pos is not None:
+                    for pos in range(i, close_pos):
+                        masked[pos] = " "
+                    i = close_pos
+                    continue
+                i += 2
+                continue
+
+            i += 1
+
+        return "".join(masked), opened_html
+
+    def _find_closing_backticks(
+        self, text: str, start: int, tick_len: int
+    ) -> int | None:
+        """Find end index of the next exact run of `tick_len` backticks."""
+        n = len(text)
+        pos = start
+        while pos < n:
+            if text[pos] == "`":
+                run_end = pos
+                while run_end < n and text[run_end] == "`":
+                    run_end += 1
+                if run_end - pos == tick_len:
+                    return run_end
+                pos = run_end
+            else:
+                pos += 1
+        return None
+
+    def _find_closing_display_math(self, text: str, start: int) -> int | None:
+        """Find end index of the next unescaped '$$' after `start`."""
+        n = len(text)
+        pos = start
+        while pos < n - 1:
+            if text[pos] == "\\" and pos + 1 < n:
+                pos += 2
+                continue
+            if text[pos] == "$" and text[pos + 1] == "$":
+                return pos + 2
+            pos += 1
+        return None
+
+    def _analyze_prose_block(
+        self, prose_block: list[tuple[int, str, str, list[int]]]
+    ) -> list[Violation]:
+        """Analyze a logical prose block for Patterns A, B, C, and strict-flavor pairs."""
+        # Collect all unescaped '$' occurrences across the block as (block_idx, col)
+        block_dollars: list[tuple[int, int]] = []
+        for block_idx, (_, _, _, positions) in enumerate(prose_block):
+            for col in positions:
+                block_dollars.append((block_idx, col))
+
+        if not block_dollars:
+            return []
+
+        # Track highest-priority reason per block line index
+        # Priority: pattern_a > pattern_b > strict_space > pattern_c
+        line_reasons: dict[int, tuple[str, str]] = {}
+
+        def record_reason(block_idx: int, message: str, fix_hint: str) -> None:
+            if block_idx not in line_reasons:
+                line_reasons[block_idx] = (message, fix_hint)
+
+        # Pair consecutive '$' delimiters in block order: (0,1), (2,3), ...
+        for pair_idx in range(0, len(block_dollars) - 1, 2):
+            start_bidx, start_col = block_dollars[pair_idx]
+            end_bidx, end_col = block_dollars[pair_idx + 1]
+            span_text = self._extract_block_span(
+                prose_block, start_bidx, start_col, end_bidx, end_col
+            )
+            if "&" in span_text:
+                msg = (
+                    "Unescaped '$' pair contains '&', which breaks LaTeX math parsers"
+                )
+                hint = "Escape non-math '$' delimiters as '\\$' (e.g., '\\$1/mo & \\$10/yr')"
+                record_reason(start_bidx, msg, hint)
+                if end_bidx != start_bidx:
+                    record_reason(end_bidx, msg, hint)
+
+        # Pattern B: currency patterns ($\d+)
+        if self.currency_detection:
+            for block_idx, (_, _, masked_line, positions) in enumerate(prose_block):
+                for col in positions:
+                    if self.CURRENCY_AFTER_DOLLAR_PATTERN.match(masked_line, col + 1):
+                        record_reason(
+                            block_idx,
+                            (
+                                "Unescaped '$' preceding numeric currency value "
+                                "may trigger inline math mode"
+                            ),
+                            "Escape currency '$' as '\\$'",
+                        )
+                        break
+
+        # Strict flavor check (katex / intellij): space-padded $ ... $ pairs
+        if self.flavor_target in STRICT_MATH_FLAVORS:
+            for pair_idx in range(0, len(block_dollars) - 1, 2):
+                start_bidx, start_col = block_dollars[pair_idx]
+                end_bidx, end_col = block_dollars[pair_idx + 1]
+                span_text = self._extract_block_span(
+                    prose_block, start_bidx, start_col, end_bidx, end_col
+                )
+                if span_text and (span_text[0].isspace() or span_text[-1].isspace()):
+                    msg = (
+                        f"Unescaped '$' pair with padding may trigger inline math mode "
+                        f"under '{self.flavor_target}' parser"
+                    )
+                    hint = "Escape non-math '$' delimiters as '\\$'"
+                    record_reason(start_bidx, msg, hint)
+                    if end_bidx != start_bidx:
+                        record_reason(end_bidx, msg, hint)
+
+        # Pattern C: unbalanced odd count of unescaped '$' in logical block
+        if len(block_dollars) % 2 == 1:
+            unmatched_bidx, _ = block_dollars[-1]
+            record_reason(
+                unmatched_bidx,
+                "Unbalanced unescaped '$' delimiter may open inline math mode",
+                "Escape literal '$' as '\\$' or close the math expression",
+            )
+
+        violations: list[Violation] = []
+        for block_idx in sorted(line_reasons):
+            line_num, raw_line, _, _ = prose_block[block_idx]
+            message, fix_hint = line_reasons[block_idx]
+            violations.append(
+                Violation(
+                    rule_id=self.rule_id,
+                    line_number=line_num,
+                    severity=self.severity,
+                    message=message,
+                    context=raw_line.strip(),
+                    fix_hint=fix_hint,
+                )
+            )
+        return violations
+
+    def _extract_block_span(
+        self,
+        prose_block: list[tuple[int, str, str, list[int]]],
+        start_bidx: int,
+        start_col: int,
+        end_bidx: int,
+        end_col: int,
+    ) -> str:
+        """Extract masked text strictly between two '$' delimiters in a prose block."""
+        if start_bidx == end_bidx:
+            return prose_block[start_bidx][2][start_col + 1 : end_col]
+
+        parts = [prose_block[start_bidx][2][start_col + 1 :]]
+        for bidx in range(start_bidx + 1, end_bidx):
+            parts.append(prose_block[bidx][2])
+        parts.append(prose_block[end_bidx][2][:end_col])
+        return "\n".join(parts)
+
+
 def get_all_rules() -> list[Rule]:
     """Get all enabled rules.
 
