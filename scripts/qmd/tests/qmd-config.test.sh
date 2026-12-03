@@ -392,7 +392,7 @@ assert_absent "collection add never receives MSYS2_ARG_CONV_EXCL=*" "$msys_log" 
 # ---- Test 14: Windows schtasks scheduling (REQ-3) --------------------------
 
 echo "Test 14: Windows schtasks invocation via Git bash.exe and MSYS2 guard"
-MOCK_WIN_BIN="$WORK/mock-win-bin"
+MOCK_WIN_BIN="$WORK/mock win bin"
 SCHTASKS_LOG="$WORK/schtasks.log"
 FAKE_GIT_ROOT="$WORK/fake-git"
 mkdir -p "$MOCK_WIN_BIN" "$FAKE_GIT_ROOT/bin"
@@ -483,7 +483,8 @@ assert_exit_code "Windows install_schedule exits 0" 0 "$rc_win_install" "$out_wi
 assert_contains "schtasks /query receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/query /tn local.qmd.refresh.test"
 assert_contains "schtasks /create receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/create /tn local.qmd.refresh.test"
 assert_contains "schtasks /tr invokes Git bash.exe -l" "$sch_log_install" '"C:\Program Files\Git\bin\bash.exe" -l'
-assert_contains "schtasks /tr quotes spaced qmd-refresh path" "$sch_log_install" "\"$r_win_script_dir/qmd-refresh\" --quiet"
+assert_contains "schtasks /tr quotes spaced qmd binary for embed" "$sch_log_install" "\"$MOCK_WIN_BIN/qmd\" embed"
+assert_absent "schtasks /tr no longer references qmd-refresh" "$sch_log_install" "qmd-refresh"
 assert_absent "schtasks /tr no longer uses powershell.exe" "$sch_log_install" "powershell.exe"
 assert_contains "reports Windows Task Scheduler installation" "$out_win_install" "daily refresh installed (06:00) in Windows Task Scheduler"
 
@@ -642,6 +643,277 @@ assert_exit_code "non-git directory exits 0" 0 "$rc_nongit" "$out_nongit"
 assert_contains "non-git directory prints graceful warning" "$out_nongit" "Could not locate a valid .git/hooks directory"
 
 export PATH="$OLD_PATH"
+
+# ---- Test 16: macOS launchd embed-only scheduling, TCC warning & verification ----
+
+echo "Test 16: macOS launchd embed-only scheduling, TCC warning, and verification"
+MOCK_LAUNCHD_TOOLS="$WORK/mock-launchd-tools"
+MOCK_LAUNCHD_QMD_BIN="$WORK/mock-launchd-qmd-bin"
+LAUNCHCTL_LOG="$WORK/launchctl.log"
+mkdir -p "$MOCK_LAUNCHD_TOOLS" "$MOCK_LAUNCHD_QMD_BIN"
+
+cp "$MOCK_QMD" "$MOCK_LAUNCHD_QMD_BIN/qmd"
+chmod +x "$MOCK_LAUNCHD_QMD_BIN/qmd"
+
+cat > "$MOCK_LAUNCHD_TOOLS/launchctl" <<'MOCK_EOF'
+#!/usr/bin/env bash
+printf 'launchctl:%s\n' "$*" >> "$MOCK_LAUNCHCTL_LOG"
+sub="${1:-}"
+case "$sub" in
+  unload)
+    exit 0
+    ;;
+  load)
+    exit "${MOCK_LAUNCHCTL_LOAD_RC:-0}"
+    ;;
+  kickstart)
+    if [ -n "${MOCK_LAUNCHCTL_WRITE_LOG:-}" ] && [ -n "${QMD_REFRESH_LOG:-}" ]; then
+      printf '%s\n' "$MOCK_LAUNCHCTL_WRITE_LOG" > "$QMD_REFRESH_LOG"
+    fi
+    exit "${MOCK_LAUNCHCTL_KICKSTART_RC:-0}"
+    ;;
+  list)
+    printf '%b' "${MOCK_LAUNCHCTL_LIST_OUTPUT:-PID\tStatus\tLabel\n}"
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+MOCK_EOF
+chmod +x "$MOCK_LAUNCHD_TOOLS/launchctl"
+
+r_launchd=$(make_repo launchd-sched-repo "https://github.com/example-org/launchd-app.git")
+TEST_UID="$(id -u)"
+
+run_launchd_config() { # qmd_bin_dir list_output load_rc kickstart_rc write_log log_file [args...]
+  local qmd_dir="$1" list_out="$2" load_rc="$3" ks_rc="$4" write_log="$5" log_file="$6"
+  shift 6
+  : > "$LAUNCHCTL_LOG"
+  rm -f "$HOME/Library/LaunchAgents/local.qmd.refresh.test.plist" "$log_file"
+  (
+    PATH="$qmd_dir:$MOCK_LAUNCHD_TOOLS:$OLD_PATH" \
+    QMD_PLATFORM="Darwin" \
+    QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+    QMD_REFRESH_LOG="$log_file" \
+    MOCK_LAUNCHCTL_LOG="$LAUNCHCTL_LOG" \
+    MOCK_LAUNCHCTL_LOAD_RC="$load_rc" \
+    MOCK_LAUNCHCTL_KICKSTART_RC="$ks_rc" \
+    MOCK_LAUNCHCTL_LIST_OUTPUT="$list_out" \
+    MOCK_LAUNCHCTL_WRITE_LOG="$write_log" \
+    "$r_launchd/utils/qmd/qmd-config" "$@" 2>&1
+  )
+}
+
+echo "Test 16a: launchd schedules <resolved-qmd-binary> embed and verifies exit 0"
+LAUNCHD_LOG_A="$WORK/launchd-a.log"
+set +e
+out_ld_a=$(run_launchd_config "$MOCK_LAUNCHD_QMD_BIN" "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" 0 0 "" "$LAUNCHD_LOG_A")
+rc_ld_a=$?
+set -e
+plist_a="$HOME/Library/LaunchAgents/local.qmd.refresh.test.plist"
+plist_a_content="$(cat "$plist_a" 2>/dev/null || true)"
+lctl_log_a="$(cat "$LAUNCHCTL_LOG")"
+assert_exit_code "launchd install exits 0" 0 "$rc_ld_a" "$out_ld_a"
+assert_exists "launchd plist created" "$plist_a"
+assert_contains "plist ProgramArguments[0] is resolved qmd binary" "$plist_a_content" "<string>$MOCK_LAUNCHD_QMD_BIN/qmd</string>"
+assert_contains "plist ProgramArguments[1] is embed" "$plist_a_content" "<string>embed</string>"
+assert_absent "plist does not reference qmd-refresh" "$plist_a_content" "qmd-refresh"
+assert_contains "plist sets EnvironmentVariables PATH with qmd dir" "$plist_a_content" "$MOCK_LAUNCHD_QMD_BIN"
+assert_contains "launchctl load called" "$lctl_log_a" "launchctl:load $plist_a"
+assert_contains "launchctl kickstart called for gui/<uid>/<label>" "$lctl_log_a" "launchctl:kickstart -k gui/${TEST_UID}/local.qmd.refresh.test"
+assert_contains "launchctl list called to inspect exit status" "$lctl_log_a" "launchctl:list"
+assert_contains "prints verified success checkmark on exit 0" "$out_ld_a" "✓ daily refresh installed"
+assert_absent "no TCC warning for unprotected qmd path" "$out_ld_a" "TCC"
+
+echo "Test 16b: launchd warns when resolved qmd binary resides in macOS TCC-protected folders"
+for tcc_rel in "Documents/bin" "Desktop/bin" "Downloads/bin" "Library/Mobile Documents/bin"; do
+  tcc_dir="$HOME/$tcc_rel"
+  mkdir -p "$tcc_dir"
+  cp "$MOCK_QMD" "$tcc_dir/qmd"
+  chmod +x "$tcc_dir/qmd"
+  tcc_log="$WORK/launchd-tcc.log"
+  set +e
+  out_tcc=$(run_launchd_config "$tcc_dir" "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" 0 0 "" "$tcc_log")
+  rc_tcc=$?
+  set -e
+  assert_exit_code "TCC path ($tcc_rel) does not abort qmd-config" 0 "$rc_tcc" "$out_tcc"
+  assert_contains "TCC warning emitted for $tcc_rel" "$out_tcc" "TCC"
+  assert_contains "TCC warning advises unprotected location for $tcc_rel" "$out_tcc" "Warning:"
+done
+
+SYM_TCC_BIN="$WORK/symlink-to-tcc-bin"
+mkdir -p "$SYM_TCC_BIN"
+ln -sf "$HOME/Documents/bin/qmd" "$SYM_TCC_BIN/qmd"
+set +e
+out_sym_tcc=$(run_launchd_config "$SYM_TCC_BIN" "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" 0 0 "" "$WORK/launchd-sym.log")
+rc_sym_tcc=$?
+set -e
+assert_exit_code "symlink to TCC path does not abort qmd-config" 0 "$rc_sym_tcc" "$out_sym_tcc"
+assert_contains "TCC warning emitted for symlink pointing into ~/Documents" "$out_sym_tcc" "TCC"
+
+echo "Test 16c: launchd verification warns on exit 126 (TCC) and omits checkmark"
+LAUNCHD_LOG_C="$WORK/launchd-c.log"
+set +e
+out_ld_c=$(run_launchd_config "$MOCK_LAUNCHD_QMD_BIN" "PID\tStatus\tLabel\n-\t126\tlocal.qmd.refresh.test\n" 0 0 "/bin/bash: Operation not permitted" "$LAUNCHD_LOG_C")
+rc_ld_c=$?
+set -e
+assert_exit_code "exit 126 verification failure does not abort qmd-config" 0 "$rc_ld_c" "$out_ld_c"
+assert_absent "omits success checkmark on exit 126" "$out_ld_c" "✓ daily refresh installed"
+assert_contains "warns with exit code 126" "$out_ld_c" "126"
+assert_contains "identifies macOS TCC protected-folder cause" "$out_ld_c" "TCC"
+assert_contains "references refresh log path" "$out_ld_c" "$LAUNCHD_LOG_C"
+
+echo "Test 16d: launchd verification warns on exit 1 without misdiagnosing TCC"
+LAUNCHD_LOG_D="$WORK/launchd-d.log"
+set +e
+out_ld_d=$(run_launchd_config "$MOCK_LAUNCHD_QMD_BIN" "PID\tStatus\tLabel\n-\t1\tlocal.qmd.refresh.test\n" 0 0 "Error: embedding model weights not downloaded" "$LAUNCHD_LOG_D")
+rc_ld_d=$?
+set -e
+assert_exit_code "exit 1 verification failure does not abort qmd-config" 0 "$rc_ld_d" "$out_ld_d"
+assert_absent "omits success checkmark on exit 1" "$out_ld_d" "✓ daily refresh installed"
+assert_contains "warns with exit code 1" "$out_ld_d" "exit 1"
+assert_contains "suggests qmd pull for missing model weights" "$out_ld_d" "qmd pull"
+assert_contains "references refresh log path on exit 1" "$out_ld_d" "$LAUNCHD_LOG_D"
+assert_absent "does not misdiagnose exit 1 as TCC error" "$out_ld_d" "TCC"
+
+echo "Test 16e: launchd load failure warns and skips kickstart"
+LAUNCHD_LOG_E="$WORK/launchd-e.log"
+set +e
+out_ld_e=$(run_launchd_config "$MOCK_LAUNCHD_QMD_BIN" "PID\tStatus\tLabel\n" 1 0 "" "$LAUNCHD_LOG_E")
+rc_ld_e=$?
+set -e
+lctl_log_e="$(cat "$LAUNCHCTL_LOG")"
+assert_exit_code "launchctl load failure does not abort qmd-config" 0 "$rc_ld_e" "$out_ld_e"
+assert_absent "omits success checkmark on load failure" "$out_ld_e" "✓ daily refresh installed"
+assert_contains "warns that launchctl load failed" "$out_ld_e" "launchctl load failed"
+assert_absent "does not kickstart when load failed" "$lctl_log_e" "launchctl:kickstart"
+
+# ---- Test 17: Linux/BSD cron embed-only scheduling & deduplication ----------
+
+echo "Test 17: Linux/BSD cron embed-only scheduling, deduplication, and removal"
+MOCK_CRON_BIN="$WORK/mock-cron-bin"
+CRONTAB_STATE="$WORK/mock-crontab.state"
+CRONTAB_LIST_COUNTER="$WORK/mock-crontab.count"
+mkdir -p "$MOCK_CRON_BIN"
+
+cp "$MOCK_QMD" "$MOCK_CRON_BIN/qmd"
+chmod +x "$MOCK_CRON_BIN/qmd"
+
+cat > "$MOCK_CRON_BIN/crontab" <<'MOCK_EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-l" ]; then
+  if [ -n "${MOCK_CRONTAB_SKIP_FIRST_LIST:-}" ] && [ ! -f "$MOCK_CRONTAB_LIST_COUNTER" ]; then
+    : > "$MOCK_CRONTAB_LIST_COUNTER"
+    echo "no crontab for user" >&2
+    exit 1
+  fi
+  if [ -s "$MOCK_CRONTAB_STATE" ]; then
+    cat "$MOCK_CRONTAB_STATE"
+    exit 0
+  else
+    echo "no crontab for user" >&2
+    exit 1
+  fi
+elif [ "${1:-}" = "-" ]; then
+  if [ "${MOCK_CRONTAB_WRITE_RC:-0}" -ne 0 ]; then
+    cat >/dev/null
+    echo "crontab: permission denied" >&2
+    exit "${MOCK_CRONTAB_WRITE_RC}"
+  fi
+  tmp_cron="$(mktemp "${MOCK_CRONTAB_STATE}.XXXXXX")"
+  cat > "$tmp_cron"
+  mv -f "$tmp_cron" "$MOCK_CRONTAB_STATE"
+  exit 0
+fi
+exit 0
+MOCK_EOF
+chmod +x "$MOCK_CRON_BIN/crontab"
+
+r_cron=$(make_repo cron-sched-repo "https://github.com/example-org/cron-app.git")
+
+run_cron_config() { # skip_first write_rc [args...]
+  local skip_first="$1" write_rc="$2"
+  shift 2
+  rm -f "$CRONTAB_LIST_COUNTER"
+  (
+    PATH="$MOCK_CRON_BIN:$OLD_PATH" \
+    QMD_PLATFORM="Linux" \
+    QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+    MOCK_CRONTAB_STATE="$CRONTAB_STATE" \
+    MOCK_CRONTAB_LIST_COUNTER="$CRONTAB_LIST_COUNTER" \
+    MOCK_CRONTAB_SKIP_FIRST_LIST="$skip_first" \
+    MOCK_CRONTAB_WRITE_RC="$write_rc" \
+    "$r_cron/utils/qmd/qmd-config" "$@" 2>&1
+  )
+}
+
+echo "Test 17a: cron installs <resolved-qmd-binary> embed and preserves unrelated entries"
+printf '%s\n' "0 3 * * * /usr/local/bin/unrelated-backup.sh" > "$CRONTAB_STATE"
+set +e
+out_cron_a=$(run_cron_config "" 0)
+rc_cron_a=$?
+set -e
+cron_a="$(cat "$CRONTAB_STATE")"
+assert_exit_code "cron install exits 0" 0 "$rc_cron_a" "$out_cron_a"
+assert_contains "cron entry invokes resolved qmd embed with label" "$cron_a" "0 6 * * * PATH="
+assert_contains "cron entry includes resolved qmd binary and embed" "$cron_a" "$MOCK_CRON_BIN/qmd embed # local.qmd.refresh.test"
+assert_absent "cron entry does not reference qmd-refresh" "$cron_a" "qmd-refresh"
+assert_contains "cron preserves unrelated entries" "$cron_a" "0 3 * * * /usr/local/bin/unrelated-backup.sh"
+assert_contains "reports cron installation success" "$out_cron_a" "✓ daily refresh installed (06:00) in your crontab"
+
+echo "Test 17b: cron install deduplicates legacy qmd-refresh and prior qmd embed lines"
+cat > "$CRONTAB_STATE" <<'CRON_EOF'
+0 3 * * * /usr/local/bin/unrelated-backup.sh
+0 6 * * * PATH=/usr/bin /old/repo/scripts/qmd/qmd-refresh --quiet
+0 6 * * * PATH=/usr/bin /old/bin/qmd embed # local.qmd.refresh.test
+CRON_EOF
+set +e
+out_cron_b=$(run_cron_config "1" 0)
+rc_cron_b=$?
+set -e
+cron_b="$(cat "$CRONTAB_STATE")"
+qmd_line_count="$(printf '%s\n' "$cron_b" | grep -c 'qmd' || true)"
+assert_exit_code "cron upgrade install exits 0" 0 "$rc_cron_b" "$out_cron_b"
+assert_equals "cron upgrade leaves exactly one qmd entry" "1" "$qmd_line_count"
+assert_contains "cron upgrade installs new embed line" "$cron_b" "$MOCK_CRON_BIN/qmd embed # local.qmd.refresh.test"
+assert_absent "cron upgrade strips legacy qmd-refresh line" "$cron_b" "qmd-refresh"
+assert_contains "cron upgrade preserves unrelated entry" "$cron_b" "0 3 * * * /usr/local/bin/unrelated-backup.sh"
+
+echo "Test 17c: cron --remove-schedule removes new embed entry cleanly even when only entry"
+printf '%s\n' "0 6 * * * PATH=/usr/bin $MOCK_CRON_BIN/qmd embed # local.qmd.refresh.test" > "$CRONTAB_STATE"
+set +e
+out_cron_c=$(run_cron_config "" 0 --remove-schedule)
+rc_cron_c=$?
+set -e
+cron_c="$(cat "$CRONTAB_STATE")"
+assert_exit_code "cron --remove-schedule exits 0 on sole entry" 0 "$rc_cron_c" "$out_cron_c"
+assert_contains "reports cron removal" "$out_cron_c" "✓ daily refresh removed from your crontab"
+assert_absent "new embed entry removed from crontab" "$cron_c" "local.qmd.refresh.test"
+
+echo "Test 17d: cron --remove-schedule removes legacy qmd-refresh entry and preserves unrelated lines"
+cat > "$CRONTAB_STATE" <<'CRON_EOF'
+0 3 * * * /usr/local/bin/unrelated-backup.sh
+0 6 * * * PATH=/usr/bin /old/repo/scripts/qmd/qmd-refresh --quiet
+CRON_EOF
+set +e
+out_cron_d=$(run_cron_config "" 0 --remove-schedule)
+rc_cron_d=$?
+set -e
+cron_d="$(cat "$CRONTAB_STATE")"
+assert_exit_code "cron legacy --remove-schedule exits 0" 0 "$rc_cron_d" "$out_cron_d"
+assert_absent "legacy qmd-refresh entry removed" "$cron_d" "qmd-refresh"
+assert_contains "unrelated cron entry preserved" "$cron_d" "0 3 * * * /usr/local/bin/unrelated-backup.sh"
+
+echo "Test 17e: cron write failure emits warning without printing checkmark"
+: > "$CRONTAB_STATE"
+set +e
+out_cron_e=$(run_cron_config "" 1)
+rc_cron_e=$?
+set -e
+assert_exit_code "crontab write failure does not abort qmd-config" 0 "$rc_cron_e" "$out_cron_e"
+assert_absent "omits success checkmark on crontab failure" "$out_cron_e" "✓ daily refresh installed"
+assert_contains "warns on crontab write failure" "$out_cron_e" "Warning:"
 
 # ---- summary ----------------------------------------------------------------
 

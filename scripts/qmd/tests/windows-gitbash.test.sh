@@ -149,30 +149,25 @@ assert_contains "pre-commit-qmd reports index updated" "$out_hook" "qmd: index u
 # ---- Test 3: Live schtasks registration, execution, and cleanup ------------
 
 echo "Test 3: Live schtasks registration, execution, and removal (with spaces in path)"
-MOCK_SCHED_BIN="$WORK/mock-sched-bin"
+MOCK_SCHED_BIN="$WORK/mock sched bin"
+SCHED_MARKER="$WORK/schtasks-ran.marker"
 mkdir -p "$MOCK_SCHED_BIN"
-cat > "$MOCK_SCHED_BIN/qmd" <<'MOCK_EOF'
+cat > "$MOCK_SCHED_BIN/qmd" <<MOCK_EOF
 #!/usr/bin/env bash
+if [ "\${1:-}" = "embed" ]; then
+  printf 'RAN:%s\n' "\$*" > "$SCHED_MARKER"
+fi
 exit 0
 MOCK_EOF
 chmod +x "$MOCK_SCHED_BIN/qmd"
 
 r_sched="$WORK/win repo with spaces"
-SCHED_MARKER="$WORK/schtasks-ran.marker"
 mkdir -p "$r_sched/kb/adr" "$r_sched/utils/qmd"
 git -C "$r_sched" init -q
 git -C "$r_sched" remote add origin "https://github.com/example-org/win-sched.git"
 : > "$r_sched/kb/adr/adr-001__x.md"
 cp "$QMD_CONFIG_SRC" "$r_sched/utils/qmd/qmd-config"
 chmod +x "$r_sched/utils/qmd/qmd-config"
-
-# Extensionless bash script standing in for qmd-refresh (mirrors real qmd-refresh)
-cat > "$r_sched/utils/qmd/qmd-refresh" <<REFRESH_EOF
-#!/usr/bin/env bash
-printf 'RAN:%s\n' "\$*" > "$SCHED_MARKER"
-exit 0
-REFRESH_EOF
-chmod +x "$r_sched/utils/qmd/qmd-refresh"
 
 set +e
 out_sched=$(
@@ -196,8 +191,12 @@ assert_exit_code "schtasks /query finds registered task" 0 "$query_rc" "$query_o
 task_to_run="$(printf '%s\n' "$query_out" | sed -n 's/^Task To Run:[[:space:]]*//p' | head -n 1 | tr -d '\r')"
 assert_contains "registered Task To Run invokes bash.exe" "$task_to_run" "bash.exe"
 assert_contains "registered Task To Run uses -l login flag" "$task_to_run" " -l "
-assert_contains "registered Task To Run invokes qmd-refresh --quiet" "$task_to_run" 'qmd-refresh" --quiet'
+assert_contains "registered Task To Run invokes qmd embed" "$task_to_run" 'qmd" embed'
+assert_absent "registered Task To Run does not invoke qmd-refresh" "$task_to_run" "qmd-refresh"
 assert_absent "registered Task To Run does not use powershell.exe" "$task_to_run" "powershell.exe"
+
+# Clear any marker written by Section 9's interactive qmd embed before running via Task Scheduler
+rm -f "$SCHED_MARKER"
 
 # Run the registered task via Task Scheduler and wait for the marker file
 set +e
@@ -218,7 +217,7 @@ if [ ! -f "$SCHED_MARKER" ]; then
 fi
 
 assert_exists "scheduled task execution created marker file" "$SCHED_MARKER"
-assert_equals "scheduled task passed --quiet to extensionless qmd-refresh" "RAN:--quiet" "$(cat "$SCHED_MARKER" 2>/dev/null || true)"
+assert_equals "scheduled task passed embed to spaced qmd binary" "RAN:embed" "$(cat "$SCHED_MARKER" 2>/dev/null || true)"
 
 # Remove scheduled task via qmd-config --remove-schedule
 set +e
