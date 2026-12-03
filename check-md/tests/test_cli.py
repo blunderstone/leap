@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import List
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from check_md.cli import (
@@ -840,4 +841,314 @@ class TestCliHardWrappedLists:
         recheck_result = runner.invoke(app, [str(md_file)])
         assert recheck_result.exit_code == 0
         assert "No violations found" in recheck_result.stdout
+
+
+class TestSeverityInfoFormatting:
+    """Unit tests for Severity.INFO across text, JSON, and GitHub formatters."""
+
+    def test_formats_info_annotation_as_notice(self) -> None:
+        """GitHub output should emit ::notice for Severity.INFO violations."""
+        violation = Violation(
+            "ADR-002-R3", 42, Severity.INFO, "Test message", "context", None
+        )
+        result = FileResult("test.md", [violation], 100)
+
+        output = format_github_output([result])
+
+        expected = "::notice file=test.md,line=42,title=Test message::[Rule 3]"
+        assert output == expected
+
+    def test_formats_info_violation_as_json(self) -> None:
+        """JSON output should emit 'info' severity."""
+        violation = Violation(
+            "ADR-002-R3", 42, Severity.INFO, "Test message", "context", None
+        )
+        result = FileResult("test.md", [violation], 100)
+
+        data = json.loads(format_json_output([result]))
+
+        assert len(data) == 1
+        assert data[0]["severity"] == "info"
+
+    def test_formats_info_violation_in_cyan(self) -> None:
+        """Text output should style INFO violations in cyan (distinct from warning yellow)."""
+        violation = Violation(
+            "ADR-002-R3", 42, Severity.INFO, "Test message", "context", None
+        )
+        result = FileResult("test.md", [violation], 100)
+
+        output = format_text_output([result], verbose=False)
+
+        expected_styled = typer.style("Test message [Rule 3]", fg=typer.colors.CYAN)
+        assert expected_styled in output
+
+
+class TestCliConfigApplication:
+    """End-to-end CLI integration tests exercising real .check-md.yml files (#65)."""
+
+    def test_issue_65_reproduction_rule2_disabled_and_min_project_score(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Exact #65 scenario: rule_2 disabled + scoring.minimum_project_score: 99."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n"
+            "  rule_2:\n"
+            "    enabled: false\n"
+            "scoring:\n"
+            "  minimum_project_score: 99\n",
+            encoding="utf-8",
+        )
+        original = (
+            "# Title\n"
+            "\n"
+            "Line 1.\n"
+            "Line 2.\n"
+            "Line 3.\n"
+            "Line 4.\n"
+            "Line 5.\n"
+            "Line 6.\n"
+            "Paragraph without blank line:\n"
+            "- List item\n"
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_bytes(original.encode("utf-8"))
+
+        # Check: Rule 2 is disabled, so zero violations
+        check_res = runner.invoke(app, [str(md_file)])
+        assert check_res.exit_code == 0, check_res.output
+        assert "No violations found" in check_res.stdout
+
+        # --fix --dry-run and --fix must leave file byte-identical
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert "0 files would be modified" in dry_res.stdout
+        assert md_file.read_bytes() == original.encode("utf-8")
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_bytes() == original.encode("utf-8")
+
+        # --report: 100.0% >= 99.0% passes
+        report_pass = runner.invoke(app, [str(md_file), "--report"])
+        assert report_pass.exit_code == 0, report_pass.output
+        assert "99.0%" in report_pass.stdout
+
+        # Introduce a Rule 1 violation -> 1 violation in 12 lines (~91.7% >= 80%, < 99%)
+        md_file.write_text(original + "\n**Pseudo Heading**\n", encoding="utf-8")
+        report_fail = runner.invoke(app, [str(md_file), "--report"])
+        assert report_fail.exit_code == 1, report_fail.output
+        assert "99.0%" in report_fail.stderr
+
+    def test_warning_severity_formats_and_exits_zero(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Configured severity: warning should report warnings and exit 0 when no errors."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n"
+            "  rule_2:\n"
+            "    enabled: true\n"
+            "    severity: warning\n",
+            encoding="utf-8",
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text("Paragraph\n- Missing blank line\n", encoding="utf-8")
+
+        text_res = runner.invoke(app, [str(md_file)])
+        assert text_res.exit_code == 0, text_res.output
+        assert "1 violations in 1 files (0 errors, 1 warnings)" in text_res.stdout
+        assert "info)" not in text_res.stdout
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        data = json.loads(json_res.stdout)
+        assert len(data) == 1
+        assert data[0]["severity"] == "warning"
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 0, gh_res.output
+        assert gh_res.stdout.strip().startswith("::warning ")
+
+    def test_info_severity_formats_and_exits_zero(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Configured severity: info should report info/notice and exit 0 when no errors."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n"
+            "  rule_2:\n"
+            "    enabled: true\n"
+            "    severity: info\n",
+            encoding="utf-8",
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text("Paragraph\n- Missing blank line\n", encoding="utf-8")
+
+        text_res = runner.invoke(app, [str(md_file)])
+        assert text_res.exit_code == 0, text_res.output
+        assert "1 violations in 1 files (0 errors, 0 warnings, 1 info)" in text_res.stdout
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        data = json.loads(json_res.stdout)
+        assert len(data) == 1
+        assert data[0]["severity"] == "info"
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 0, gh_res.output
+        assert gh_res.stdout.strip().startswith("::notice ")
+
+    def test_mixed_severities_exit_one_when_error_present(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Should exit 1 and report exact error/warning/info counts when errors exist."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n"
+            "  rule_1:\n"
+            "    severity: error\n"
+            "  rule_2:\n"
+            "    severity: warning\n"
+            "  rule_3:\n"
+            "    severity: info\n",
+            encoding="utf-8",
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "# Title\n\n**Pseudo Heading**\n\nParagraph\n- List\n\n### Skipped\n",
+            encoding="utf-8",
+        )
+
+        res = runner.invoke(app, [str(md_file)])
+        assert res.exit_code == 1
+        assert "3 violations in 1 files (1 errors, 1 warnings, 1 info)" in res.stdout
+
+    def test_min_score_precedence_cli_over_config_over_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Explicit --min-score overrides config (even at 80); no config falls back to 80."""
+        monkeypatch.chdir(tmp_path)
+        # 10 lines with 1 violation line => 90.0%
+        doc_content = (
+            "# Title\n\nL1\nL2\nL3\nL4\nL5\nL6\nParagraph\n- List\n"
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(doc_content, encoding="utf-8")
+
+        # Without .check-md.yml: fallback 80.0% => 90.0% passes
+        no_cfg_res = runner.invoke(app, [str(md_file), "--report"])
+        assert no_cfg_res.exit_code == 0, no_cfg_res.output
+        assert "80.0%" in no_cfg_res.stdout
+
+        # With .check-md.yml minimum_project_score: 95 => 90.0% fails when flag omitted
+        (tmp_path / ".check-md.yml").write_text(
+            "scoring:\n  minimum_project_score: 95\n",
+            encoding="utf-8",
+        )
+        cfg_res = runner.invoke(app, [str(md_file), "--report"])
+        assert cfg_res.exit_code == 1, cfg_res.output
+        assert "95.0%" in cfg_res.stderr
+
+        # Explicit --min-score 80 overrides config 95 => 90.0% passes
+        cli_override = runner.invoke(app, [str(md_file), "--report", "--min-score", "80"])
+        assert cli_override.exit_code == 0, cli_override.output
+        assert "80.0%" in cli_override.stdout
+
+    def test_minimum_module_score_fails_when_one_module_below_threshold(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--report should exit 1 when overall project passes but one module falls below gate."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "scoring:\n"
+            "  minimum_project_score: 80\n"
+            "  minimum_module_score: 75\n",
+            encoding="utf-8",
+        )
+        good_dir = tmp_path / "good"
+        good_dir.mkdir()
+        (good_dir / "clean.md").write_text(
+            "# Clean\n\n" + "".join(f"Line {i}\n" for i in range(18)),
+            encoding="utf-8",
+        )
+
+        # 5 lines, 2 violating lines (line 3 Rule 1, line 5 Rule 2) => 60.0%
+        bad_dir = tmp_path / "bad"
+        bad_dir.mkdir()
+        (bad_dir / "messy.md").write_text(
+            "# Bad\n\n**Pseudo**\nParagraph\n- List\n",
+            encoding="utf-8",
+        )
+
+        # Overall weighted score = (25 - 2) / 25 = 92.0% >= 80.0%, but bad/ is 60.0% < 75.0%
+        res = runner.invoke(app, [".", "--report"])
+        assert res.exit_code == 1, res.output
+        assert "bad" in res.stderr
+        assert "60.0%" in res.stderr
+        assert "75.0%" in res.stderr
+
+    def test_minimum_module_score_passes_when_all_modules_meet_threshold(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--report should exit 0 when both project and all modules meet thresholds."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "scoring:\n"
+            "  minimum_project_score: 80\n"
+            "  minimum_module_score: 75\n",
+            encoding="utf-8",
+        )
+        mod_a = tmp_path / "mod_a"
+        mod_a.mkdir()
+        (mod_a / "a.md").write_text("# A\n\nClean text.\n", encoding="utf-8")
+
+        mod_b = tmp_path / "mod_b"
+        mod_b.mkdir()
+        (mod_b / "b.md").write_text(
+            "# B\n\nL1\nL2\nL3\nL4\nL5\nL6\nParagraph\n- List\n",
+            encoding="utf-8",
+        )
+
+        res = runner.invoke(app, [".", "--report"])
+        assert res.exit_code == 0, res.output
+
+    def test_aggressive_fix_honors_disabled_rule_in_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--fix-strategy aggressive should fix enabled rules and leave disabled rules untouched."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  rule_2:\n    enabled: false\n",
+            encoding="utf-8",
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "## Section\n\nParagraph\n- List without blank\n\n#### Sub\n\n##### Deep\n",
+            encoding="utf-8",
+        )
+
+        res = runner.invoke(app, [str(md_file), "--fix-strategy", "aggressive"])
+        assert res.exit_code == 0, res.output
+        assert md_file.read_text(encoding="utf-8") == (
+            "## Section\n\nParagraph\n- List without blank\n\n### Sub\n\n#### Deep\n"
+        )
+
+    def test_clean_backups_honors_disabled_rule_in_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--clean-backups should remove backup when only disabled-rule issues exist."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  rule_2:\n    enabled: false\n",
+            encoding="utf-8",
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text("Paragraph\n- List without blank\n", encoding="utf-8")
+        backup_file = tmp_path / "doc.md.bak"
+        backup_file.write_text("old content\n", encoding="utf-8")
+
+        res = runner.invoke(app, [str(md_file), "--clean-backups"])
+        assert res.exit_code == 0, res.output
+        assert not backup_file.exists()
 
