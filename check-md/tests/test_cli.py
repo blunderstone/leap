@@ -1289,3 +1289,134 @@ class TestCliMathCollisionRule:
         assert report_after.exit_code == 0, report_after.output
 
 
+class TestCliDateFormattingRule:
+    """End-to-end CLI integration tests for MD-DATE-001 (iso-date-format)."""
+
+    def test_default_error_severity_across_text_json_and_github_formats(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """MD-DATE-001 defaults to ERROR (exit 1) across text, JSON, and GitHub formats."""
+        monkeypatch.chdir(tmp_path)
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "# Guide\n\n**Date:** August 27, 2026\n",
+            encoding="utf-8",
+        )
+
+        text_res = runner.invoke(app, [str(md_file)])
+        assert text_res.exit_code == 1, text_res.output
+        assert "[MD-DATE-001]" in text_res.stdout
+        assert "1 errors, 0 warnings" in text_res.stdout
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 1, json_res.output
+        data = json.loads(json_res.stdout)
+        assert data[0]["rule"] == "MD-DATE-001"
+        assert data[0]["severity"] == "error"
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 1, gh_res.output
+        assert "::error " in gh_res.stdout
+        assert "[MD-DATE-001]" in gh_res.stdout
+
+    def test_config_disable_and_severity_overrides_via_slug(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """iso-date-format config controls enablement and warning/info severity via CLI."""
+        monkeypatch.chdir(tmp_path)
+        md_file = tmp_path / "doc.md"
+        md_file.write_text("# Guide\n\n**Date:** August 27, 2026\n", encoding="utf-8")
+
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  iso-date-format:\n    enabled: false\n",
+            encoding="utf-8",
+        )
+        disabled_res = runner.invoke(app, [str(md_file)])
+        assert disabled_res.exit_code == 0, disabled_res.output
+        assert "No violations found" in disabled_res.stdout
+
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  iso-date-format:\n    severity: warning\n",
+            encoding="utf-8",
+        )
+        warn_res = runner.invoke(app, [str(md_file)])
+        assert warn_res.exit_code == 0, warn_res.output
+        assert "[MD-DATE-001]" in warn_res.stdout
+        assert "0 errors, 1 warnings" in warn_res.stdout
+
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  iso-date-format:\n    severity: info\n",
+            encoding="utf-8",
+        )
+        info_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert info_res.exit_code == 0, info_res.output
+        assert "::notice " in info_res.stdout
+
+    def test_cli_fix_dry_run_and_aggressive_with_unambiguous_and_ambiguous_dates(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CLI --fix/--dry-run/--fix-strategy aggressive fixes unambiguous dates safely."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Guide\n"
+            "\n"
+            "**Date:** August 27, 2026<br>\n"
+            "**Last Updated:** 01/02/2026\n"
+        )
+        expected_after_fix = (
+            "# Guide\n"
+            "\n"
+            "**Date:** 2026-08-27<br>\n"
+            "**Last Updated:** 01/02/2026\n"
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert "[MD-DATE-001]" in dry_res.stdout
+        assert md_file.read_text(encoding="utf-8") == original
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == expected_after_fix
+
+        # Re-seed with cascading heading skip + unambiguous + ambiguous dates in aggressive mode
+        md_file.write_text(
+            "# Guide\n"
+            "\n"
+            "**Date:** Thursday, August 27, 2026<br>\n"
+            "**Last Updated:** 01/02/2026\n"
+            "\n"
+            "### Skipped Level\n",
+            encoding="utf-8",
+        )
+        agg_res = runner.invoke(app, [str(md_file), "--fix-strategy", "aggressive"])
+        assert agg_res.exit_code == 0, agg_res.output
+        assert md_file.read_text(encoding="utf-8") == (
+            "# Guide\n"
+            "\n"
+            "**Date:** 2026-08-27<br>\n"
+            "**Last Updated:** 01/02/2026\n"
+            "\n"
+            "## Skipped Level\n"
+        )
+
+    def test_cli_report_scoring_reflects_date_violations(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--report compliance scoring should reflect MD-DATE-001 before and after --fix."""
+        monkeypatch.chdir(tmp_path)
+        md_file = tmp_path / "doc.md"
+        md_file.write_text("# Guide\n\n**Date:** August 27, 2026\n", encoding="utf-8")
+
+        report_before = runner.invoke(app, [str(md_file), "--report", "--min-score", "100"])
+        assert report_before.exit_code == 1, report_before.output
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+
+        report_after = runner.invoke(app, [str(md_file), "--report", "--min-score", "100"])
+        assert report_after.exit_code == 0, report_after.output
+
+

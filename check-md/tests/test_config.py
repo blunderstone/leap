@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from check_md.config import CheckMdConfig, RuleConfig, ScoringConfig
+from check_md.config import RULE_KEY_MAP, CheckMdConfig, RuleConfig, ScoringConfig
 
 
 class TestCheckMdConfig:
@@ -516,4 +516,52 @@ rules:
         assert "latex-invalid" in captured.err
         assert config.get_rule_severity("MD-MATH-001") == "warning"
         assert config.get_rule_options("MD-MATH-001")["flavor_target"] == "github"
+
+    def test_date_rule_key_map_and_default_error_severity(self) -> None:
+        """MD-DATE-001 should map to iso-date-format and default to enabled ERROR."""
+        assert RULE_KEY_MAP.get("MD-DATE-001") == "iso-date-format"
+
+        config = CheckMdConfig()
+        assert config.is_rule_enabled("MD-DATE-001") is True
+        assert config.get_rule_severity("MD-DATE-001") == "error"
+
+    def test_date_rule_config_via_slug_and_canonical_id(self, tmp_path: Path) -> None:
+        """Should resolve MD-DATE-001 via iso-date-format slug or canonical ID."""
+        slug_cfg_path = tmp_path / "slug.yml"
+        slug_cfg_path.write_text(
+            "rules:\n  iso-date-format:\n    enabled: true\n    severity: warning\n",
+            encoding="utf-8",
+        )
+        slug_cfg = CheckMdConfig.load(slug_cfg_path)
+        assert slug_cfg.is_rule_enabled("MD-DATE-001") is True
+        assert slug_cfg.get_rule_severity("MD-DATE-001") == "warning"
+
+        id_cfg_path = tmp_path / "id.yml"
+        id_cfg_path.write_text(
+            "rules:\n  MD-DATE-001:\n    enabled: false\n    severity: info\n",
+            encoding="utf-8",
+        )
+        id_cfg = CheckMdConfig.load(id_cfg_path)
+        assert id_cfg.is_rule_enabled("MD-DATE-001") is False
+        assert id_cfg.get_rule_severity("MD-DATE-001") == "info"
+
+    def test_date_rule_boolean_shorthand_and_invalid_severity_fallback(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Boolean false disables MD-DATE-001; invalid severity falls back to 'error'."""
+        bool_path = tmp_path / "bool.yml"
+        bool_path.write_text("rules:\n  iso-date-format: false\n", encoding="utf-8")
+        bool_cfg = CheckMdConfig.load(bool_path)
+        assert bool_cfg.is_rule_enabled("MD-DATE-001") is False
+        assert bool_cfg.get_rule_severity("MD-DATE-001") == "error"
+
+        bad_path = tmp_path / "bad.yml"
+        bad_path.write_text(
+            "rules:\n  iso-date-format:\n    severity: critical\n",
+            encoding="utf-8",
+        )
+        bad_cfg = CheckMdConfig.load(bad_path)
+        captured = capsys.readouterr()
+        assert "critical" in captured.err
+        assert bad_cfg.get_rule_severity("MD-DATE-001") == "error"
 
