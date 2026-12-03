@@ -212,6 +212,74 @@ assert_exit_code "Second --no --gitignore run exits with 0" 0 "$code" "$out"
 agents_count_2=$(grep -cFx "/.agents/" .gitignore || true)
 assert_equals "Second run preserves /.agents/ idempotently (count remains 1)" "1" "$agents_count_2"
 
+# Test 12: Monorepo subdirectory .gitmodules detection (REQ-4)
+echo "Testing setup-leap.sh detects submodule in monorepo subdirectory (.gitmodules at top-level)..."
+MONO_REPO="$TEMP_DIR/monorepo-submod"
+MONO_SUB="$MONO_REPO/apps/balldata"
+mkdir -p "$MONO_SUB/leap/scripts"
+git -C "$MONO_REPO" init -q
+git -C "$MONO_REPO" config user.name "Test User"
+git -C "$MONO_REPO" config user.email "test@example.com"
+cat > "$MONO_REPO/.gitmodules" <<'EOF'
+[submodule "apps/balldata/leap"]
+	path = apps/balldata/leap
+	url = https://github.com/blunderstone/leap.git
+EOF
+cp "$ROOT/scripts/setup-leap.sh" "$MONO_SUB/leap/scripts/"
+
+set +e
+out=$(cd "$MONO_SUB" && bash leap/scripts/setup-leap.sh --no --submodule-recurse < /dev/null 2>&1)
+code=$?
+set -e
+assert_exit_code "Monorepo subdir setup with --submodule-recurse exits with 0" 0 "$code" "$out"
+mono_recurse=$(git -C "$MONO_REPO" config --get submodule.recurse || echo "")
+assert_equals "Monorepo subdir sets git config submodule.recurse=true" "true" "$mono_recurse"
+
+# Test 13: Root-level submodule .gitmodules detection
+echo "Testing setup-leap.sh detects root-level leap submodule (.gitmodules at root)..."
+ROOT_SUBMOD="$TEMP_DIR/root-submod"
+mkdir -p "$ROOT_SUBMOD/leap/scripts"
+git -C "$ROOT_SUBMOD" init -q
+git -C "$ROOT_SUBMOD" config user.name "Test User"
+git -C "$ROOT_SUBMOD" config user.email "test@example.com"
+cat > "$ROOT_SUBMOD/.gitmodules" <<'EOF'
+[submodule "leap"]
+	path = leap
+	url = https://github.com/blunderstone/leap.git
+EOF
+cp "$ROOT/scripts/setup-leap.sh" "$ROOT_SUBMOD/leap/scripts/"
+
+set +e
+out=$(cd "$ROOT_SUBMOD" && bash leap/scripts/setup-leap.sh --no --submodule-recurse < /dev/null 2>&1)
+code=$?
+set -e
+assert_exit_code "Root-level submodule setup exits with 0" 0 "$code" "$out"
+root_recurse=$(git -C "$ROOT_SUBMOD" config --get submodule.recurse || echo "")
+assert_equals "Root-level submodule sets git config submodule.recurse=true" "true" "$root_recurse"
+
+# Test 14: Non-submodule directory (or non-matching .gitmodules path) does not set submodule.recurse
+echo "Testing setup-leap.sh skips submodule.recurse when .gitmodules does not match leap path..."
+NON_SUBMOD="$TEMP_DIR/non-submod"
+NON_SUB="$NON_SUBMOD/apps/balldata"
+mkdir -p "$NON_SUB/leap/scripts"
+git -C "$NON_SUBMOD" init -q
+git -C "$NON_SUBMOD" config user.name "Test User"
+git -C "$NON_SUBMOD" config user.email "test@example.com"
+cat > "$NON_SUBMOD/.gitmodules" <<'EOF'
+[submodule "other/leap"]
+	path = other/leap
+	url = https://github.com/blunderstone/leap.git
+EOF
+cp "$ROOT/scripts/setup-leap.sh" "$NON_SUB/leap/scripts/"
+
+set +e
+out=$(cd "$NON_SUB" && bash leap/scripts/setup-leap.sh --no --submodule-recurse < /dev/null 2>&1)
+code=$?
+set -e
+assert_exit_code "Non-submodule setup exits with 0" 0 "$code" "$out"
+non_recurse=$(git -C "$NON_SUBMOD" config --get submodule.recurse || echo "")
+assert_equals "Non-matching .gitmodules entry leaves submodule.recurse unset" "" "$non_recurse"
+
 echo ""
 echo "Test summary: PASS=$PASS FAIL=$FAIL"
 
