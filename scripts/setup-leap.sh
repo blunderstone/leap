@@ -327,8 +327,22 @@ if [ ! -d "leap" ]; then
   fi
 fi
 
-if [ -f ".gitmodules" ] && grep -q "path = leap" ".gitmodules"; then
-  IS_SUBMODULE=true
+# Detect whether $LEAP_DIR is registered as a Git submodule by checking the
+# repository's top-level .gitmodules (supports both root-level 'leap' and
+# monorepo subdirectory layouts like '<subdir>/leap').
+GIT_TOPLEVEL="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$GIT_TOPLEVEL" ] && [ -f "$GIT_TOPLEVEL/.gitmodules" ]; then
+  git_top_real="$(cd "$GIT_TOPLEVEL" && pwd -P)"
+  leap_dir_real="$(cd "$LEAP_DIR" && pwd -P)"
+  if [ "${leap_dir_real#"$git_top_real"/}" != "$leap_dir_real" ]; then
+    leap_rel_path="${leap_dir_real#"$git_top_real"/}"
+    while IFS= read -r entry; do
+      if [ "${entry#*.path }" = "$leap_rel_path" ]; then
+        IS_SUBMODULE=true
+        break
+      fi
+    done < <(git config --file "$GIT_TOPLEVEL/.gitmodules" --get-regexp '^submodule\..*\.path$' 2>/dev/null || true)
+  fi
 fi
 
 echo -e "${GREEN}${BOLD}Welcome to the LEAP Workspace Configurator!${NC}"

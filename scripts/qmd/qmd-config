@@ -499,6 +499,57 @@ remove_schedule() {
 }
 
 #======================================================================
+# Git hooks directory helper
+#======================================================================
+
+# Resolve the Git hooks directory and corresponding Git top-level directory for
+# $REPO_ROOT across standard repos, submodule checkouts, linked worktrees, and
+# monorepo subdirectories. Sets HOOKS_DIR, HOOKS_REPO_ROOT, and HOOKS_IS_SUBMODULE.
+resolve_git_hooks_location() {
+  HOOKS_DIR=""
+  HOOKS_REPO_ROOT="$REPO_ROOT"
+  HOOKS_IS_SUBMODULE=false
+
+  local target_dir="$REPO_ROOT"
+
+  # Preserve submodule redirect behavior when REPO_ROOT itself is a submodule
+  # checkout (its .git file points into a parent repo's .git/modules/ rather
+  # than a linked worktree's .git/worktrees/).
+  if [ -f "$REPO_ROOT/.git" ] && ! grep -q '/worktrees/' "$REPO_ROOT/.git" 2>/dev/null; then
+    local parent_dir parent_top
+    parent_dir="$(cd "$REPO_ROOT/.." && pwd)"
+    parent_top="$(git -C "$parent_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [ -n "$parent_top" ]; then
+      target_dir="$parent_dir"
+      HOOKS_IS_SUBMODULE=true
+    fi
+  fi
+
+  local git_top git_hooks
+  git_top="$(git -C "$target_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+  git_hooks="$(git -C "$target_dir" rev-parse --git-path hooks 2>/dev/null || true)"
+  if [ -z "$git_top" ] || [ -z "$git_hooks" ]; then
+    HOOKS_IS_SUBMODULE=false
+    return 0
+  fi
+
+  # git rev-parse --git-path hooks returns a path relative to target_dir for
+  # standard repos and subdirectories (e.g. .git/hooks, ../../.git/hooks), or
+  # an absolute path for linked worktrees and separate git dirs.
+  case "$git_hooks" in
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+    *) git_hooks="$target_dir/$git_hooks" ;;
+  esac
+
+  if [ -d "$git_hooks" ]; then
+    HOOKS_DIR="$(cd "$git_hooks" && pwd)"
+    HOOKS_REPO_ROOT="$(cd "$git_top" && pwd)"
+  else
+    HOOKS_IS_SUBMODULE=false
+  fi
+}
+
+#======================================================================
 # Execute --uninstall (if specified)
 #======================================================================
 
@@ -518,14 +569,10 @@ if [ "$UNINSTALL" = true ]; then
     
     # 3. Clean up git pre-commit hook
     echo "Removing pre-commit hook..."
+    resolve_git_hooks_location
     HOOK_FILE=""
-    if [ -f "$REPO_ROOT/.git" ]; then
-      PARENT_DIR="$(cd "$REPO_ROOT/.." && pwd)"
-      if [ -f "$PARENT_DIR/.git/hooks/pre-commit" ]; then
-        HOOK_FILE="$PARENT_DIR/.git/hooks/pre-commit"
-      fi
-    elif [ -f "$REPO_ROOT/.git/hooks/pre-commit" ]; then
-      HOOK_FILE="$REPO_ROOT/.git/hooks/pre-commit"
+    if [ -n "$HOOKS_DIR" ] && [ -f "$HOOKS_DIR/pre-commit" ]; then
+      HOOK_FILE="$HOOKS_DIR/pre-commit"
     fi
     if [ -n "$HOOK_FILE" ] && [ -f "$HOOK_FILE" ]; then
       line_count=$(wc -l < "$HOOK_FILE" | xargs)
@@ -796,19 +843,10 @@ echo ""
 #======================================================================
 
 echo "Wiring pre-commit hook..."
-# Resolve real hooks directory
-HOOKS_DIR=""
-HOOKS_REPO_ROOT="$REPO_ROOT"
-if [ -d "$REPO_ROOT/.git/hooks" ]; then
-  HOOKS_DIR="$REPO_ROOT/.git/hooks"
-elif [ -f "$REPO_ROOT/.git" ]; then
-  # Submodule file detected. Redirect hook installation to the parent repository.
-  PARENT_DIR="$(cd "$REPO_ROOT/.." && pwd)"
-  if [ -d "$PARENT_DIR/.git/hooks" ]; then
-    HOOKS_DIR="$PARENT_DIR/.git/hooks"
-    HOOKS_REPO_ROOT="$PARENT_DIR"
-    echo "  - Detected submodule layout. Wiring pre-commit hook to parent repository."
-  fi
+# Resolve real hooks directory across standard repos, submodules, worktrees, and subdirectories
+resolve_git_hooks_location
+if [ "$HOOKS_IS_SUBMODULE" = true ]; then
+  echo "  - Detected submodule layout. Wiring pre-commit hook to parent repository."
 fi
 
 if [ -z "$HOOKS_DIR" ]; then
@@ -821,13 +859,22 @@ else
     if [ -f "$HOOKS_REPO_ROOT/scripts/qmd/pre-commit-qmd" ]; then
       QMD_HOOK_PATH="scripts/qmd/pre-commit-qmd"
     else
-      # Search for any candidate under leap*
-      for candidate in "$HOOKS_REPO_ROOT"/*leap*/scripts/qmd/pre-commit-qmd "$HOOKS_REPO_ROOT"/*/*leap*/scripts/qmd/pre-commit-qmd; do
-        if [ -f "$candidate" ]; then
-          QMD_HOOK_PATH="${candidate#$HOOKS_REPO_ROOT/}"
-          break
-        fi
-      done
+      # If this script's companion pre-commit-qmd lives inside HOOKS_REPO_ROOT
+      # (including monorepo subdirectories at arbitrary nesting depth), use its
+      # exact path relative to HOOKS_REPO_ROOT.
+      script_dir_real="$(cd "$SCRIPT_DIR" && pwd -P)"
+      hooks_root_real="$(cd "$HOOKS_REPO_ROOT" && pwd -P)"
+      if [ -f "$script_dir_real/pre-commit-qmd" ] && [ "${script_dir_real#"$hooks_root_real"/}" != "$script_dir_real" ]; then
+        QMD_HOOK_PATH="${script_dir_real#"$hooks_root_real"/}/pre-commit-qmd"
+      else
+        # Fallback: search for any candidate under leap*
+        for candidate in "$HOOKS_REPO_ROOT"/*leap*/scripts/qmd/pre-commit-qmd "$HOOKS_REPO_ROOT"/*/*leap*/scripts/qmd/pre-commit-qmd; do
+          if [ -f "$candidate" ]; then
+            QMD_HOOK_PATH="${candidate#$HOOKS_REPO_ROOT/}"
+            break
+          fi
+        done
+      fi
     fi
   fi
 
