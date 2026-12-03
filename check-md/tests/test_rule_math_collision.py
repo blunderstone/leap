@@ -427,3 +427,136 @@ class TestFlavorTargetDialects:
 
         assert len(violations) == 1
         assert violations[0].line_number == 1
+
+
+class TestAutoFix:
+    """Tests for MD-MATH-001 fix_violation() auto-fix behavior."""
+
+    def test_fix_currency_pair_with_ampersand_escapes_both_dollars(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Issue #18 primary example should escape both '$' delimiters."""
+        lines = ["- Frictionless $1/mo & $10/yr pricing\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["- Frictionless \\$1/mo & \\$10/yr pricing\n"]
+        assert rule.check_file(fixed) == []
+
+    def test_fix_single_unbalanced_currency(self, rule: RuleDollarMathCollision) -> None:
+        """Single currency '$' should be escaped to '\\$'."""
+        lines = ["Total cost: $50 USD\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["Total cost: \\$50 USD\n"]
+        assert rule.check_file(fixed) == []
+
+    def test_fix_multiple_currency_tokens_on_same_line(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """All currency '$' tokens on a line should be escaped together."""
+        lines = ["Plans: $1/mo, $10/yr, or $99.99 lifetime.\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["Plans: \\$1/mo, \\$10/yr, or \\$99.99 lifetime.\n"]
+        assert rule.check_file(fixed) == []
+
+    def test_fix_mixed_prose_currency_inline_code_and_valid_math(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Auto-fix should escape prose currency while preserving inline code and valid math."""
+        lines = ["Pay $10 for `$5` when $x = 1$.\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["Pay \\$10 for `$5` when $x = 1$.\n"]
+        assert rule.check_file(fixed) == []
+
+    def test_fix_non_currency_ampersand_collision(self) -> None:
+        """Pattern A non-currency '$Alpha & $Beta' should escape both delimiters."""
+        rule = RuleDollarMathCollision(currency_detection=False)
+        lines = ["Compare plans $Alpha & $Beta side by side.\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["Compare plans \\$Alpha & \\$Beta side by side.\n"]
+        assert rule.check_file(fixed) == []
+
+    def test_fix_non_currency_unbalanced_dollar(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Pattern C unbalanced non-currency '$' should be escaped cleanly."""
+        lines = ["Use the $variable marker carefully.\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["Use the \\$variable marker carefully.\n"]
+        assert rule.check_file(fixed) == []
+
+    def test_fix_strict_flavor_space_padded_pair(self) -> None:
+        """Strict flavor space-padded pair '$ foo $' should escape both delimiters."""
+        rule = RuleDollarMathCollision(flavor_target="katex", currency_detection=False)
+        lines = ["Symbol $ foo $ used with spaces.\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["Symbol \\$ foo \\$ used with spaces.\n"]
+        assert rule.check_file(fixed) == []
+
+    def test_fix_preserves_already_escaped_and_handles_even_backslash_parity(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Already-escaped '\\$' stays untouched while '\\\\$10' becomes '\\\\\\$10'."""
+        lines = ["Keep \\$5 literal and fix \\\\$10 total.\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == ["Keep \\$5 literal and fix \\\\\\$10 total.\n"]
+        assert rule.check_file(fixed) == []
+
+    @pytest.mark.parametrize("ending", ["\n", "\r\n", ""])
+    def test_fix_preserves_line_endings(
+        self, rule: RuleDollarMathCollision, ending: str
+    ) -> None:
+        """Auto-fix must preserve LF, CRLF, and absent trailing line endings."""
+        lines = [f"Total cost: $50 USD{ending}"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == [f"Total cost: \\$50 USD{ending}"]
+
+    def test_fix_is_idempotent_and_never_double_escapes(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Applying fix_violation twice must produce identical output without double-escaping."""
+        lines = ["- Frictionless $1/mo & $10/yr pricing\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed_once = rule.fix_violation(lines.copy(), violations[0])
+        fixed_twice = rule.fix_violation(fixed_once.copy(), violations[0])
+        assert fixed_twice == fixed_once
+        assert rule.check_file(fixed_twice) == []
+
+    def test_fix_ignores_out_of_range_violation_line(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Out-of-range violation line numbers should return lines unchanged."""
+        lines = ["Clean line.\n"]
+        violations = rule.check_file(["Cost: $10\n"])
+        out_of_range = violations[0]
+        out_of_range.line_number = 99
+
+        assert rule.fix_violation(lines.copy(), out_of_range) == lines
+
