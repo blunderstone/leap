@@ -23,7 +23,6 @@ limitations under the License.
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 import yaml
 
@@ -36,7 +35,9 @@ RULE_KEY_MAP: dict[str, str] = {
     "ADR-002-R5": "rule_5",
 }
 
-VALID_SEVERITIES = frozenset({"error", "warning", "info"})
+DEFAULT_SEVERITY = "error"
+VALID_SEVERITIES = frozenset({DEFAULT_SEVERITY, "warning", "info"})
+DEFAULT_MINIMUM_PROJECT_SCORE = 80.0
 
 
 def _normalize_severity(raw_severity: object, rule_key: str) -> str:
@@ -56,10 +57,10 @@ def _normalize_severity(raw_severity: object, rule_key: str) -> str:
 
     print(
         f"Warning: Invalid severity {raw_severity!r} for rule '{rule_key}' "
-        f"in .check-md.yml; falling back to 'error'.",
+        f"in .check-md.yml; falling back to '{DEFAULT_SEVERITY}'.",
         file=sys.stderr,
     )
-    return "error"
+    return DEFAULT_SEVERITY
 
 
 @dataclass
@@ -72,7 +73,7 @@ class RuleConfig:
     """
 
     enabled: bool = True
-    severity: str = "error"
+    severity: str = DEFAULT_SEVERITY
 
 
 @dataclass
@@ -84,8 +85,8 @@ class ScoringConfig:
         minimum_module_score: Minimum acceptable module score (0-100)
     """
 
-    minimum_project_score: float = 80.0
-    minimum_module_score: Optional[float] = None
+    minimum_project_score: float = DEFAULT_MINIMUM_PROJECT_SCORE
+    minimum_module_score: float | None = None
 
 
 @dataclass
@@ -98,9 +99,9 @@ class CheckMdConfig:
         exclude: List of glob patterns to exclude from checking
     """
 
-    rules: Dict[str, RuleConfig] = field(default_factory=dict)
+    rules: dict[str, RuleConfig] = field(default_factory=dict)
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
-    exclude: List[str] = field(default_factory=list)
+    exclude: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, config_path: Path) -> "CheckMdConfig":
@@ -116,7 +117,7 @@ class CheckMdConfig:
             FileNotFoundError: If config file doesn't exist
             yaml.YAMLError: If config file is malformed
         """
-        with open(config_path, "r", encoding="utf-8") as f:
+        with open(config_path, encoding="utf-8") as f:
             data = yaml.safe_load(f)
 
         if data is None:
@@ -129,7 +130,7 @@ class CheckMdConfig:
             for rule_id, rule_data in rules_data.items():
                 if isinstance(rule_data, dict):
                     severity = _normalize_severity(
-                        rule_data.get("severity", "error"), str(rule_id)
+                        rule_data.get("severity", DEFAULT_SEVERITY), str(rule_id)
                     )
                     rules[rule_id] = RuleConfig(
                         enabled=bool(rule_data.get("enabled", True)),
@@ -143,10 +144,14 @@ class CheckMdConfig:
         scoring = ScoringConfig()
         scoring_data = data.get("scoring")
         if isinstance(scoring_data, dict):
-            raw_project = scoring_data.get("minimum_project_score", 80.0)
+            raw_project = scoring_data.get("minimum_project_score", DEFAULT_MINIMUM_PROJECT_SCORE)
             raw_module = scoring_data.get("minimum_module_score")
             scoring = ScoringConfig(
-                minimum_project_score=float(raw_project) if raw_project is not None else 80.0,
+                minimum_project_score=(
+                    float(raw_project)
+                    if raw_project is not None
+                    else DEFAULT_MINIMUM_PROJECT_SCORE
+                ),
                 minimum_module_score=float(raw_module) if raw_module is not None else None,
             )
 
@@ -158,7 +163,7 @@ class CheckMdConfig:
         return cls(rules=rules, scoring=scoring, exclude=exclude)
 
     @classmethod
-    def find_config(cls, start_path: Path) -> Optional[Path]:
+    def find_config(cls, start_path: Path) -> Path | None:
         """Find .check-md.yml in current directory or parent directories.
 
         Searches upward from start_path until a .check-md.yml file is found
@@ -233,4 +238,4 @@ class CheckMdConfig:
             return rule_config.severity
 
         # Default: error
-        return "error"
+        return DEFAULT_SEVERITY
