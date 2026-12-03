@@ -524,16 +524,22 @@ assert_contains "Windows dry-run /query uses MSYS2_ARG_CONV_EXCL=*" "$sch_log_dr
 echo "Test 15: Git hook wiring and --uninstall across repository layouts"
 PRE_COMMIT_SRC="$HERE/../pre-commit-qmd"
 
+# seed_qmd_layout <proj_dir> <qmd_rel_dir>
+seed_qmd_layout() {
+  local proj_dir="$1" qmd_rel="$2"
+  mkdir -p "$proj_dir/kb/adr" "$proj_dir/$qmd_rel"
+  : > "$proj_dir/kb/adr/adr-001__x.md"
+  cp "$SCRIPT" "$proj_dir/$qmd_rel/qmd-config"
+  cp "$PRE_COMMIT_SRC" "$proj_dir/$qmd_rel/pre-commit-qmd"
+  chmod +x "$proj_dir/$qmd_rel/qmd-config" "$proj_dir/$qmd_rel/pre-commit-qmd"
+}
+
 echo "Test 15a: monorepo subdirectory layout (<outer>/apps/balldata/leap)"
 r_mono="$WORK/monorepo"
 r_mono_proj="$r_mono/apps/balldata"
-mkdir -p "$r_mono_proj/kb/adr" "$r_mono_proj/leap/scripts/qmd"
+seed_qmd_layout "$r_mono_proj" "leap/scripts/qmd"
 git -C "$r_mono" init -q
 git -C "$r_mono" remote add origin "https://github.com/example-org/monorepo.git"
-: > "$r_mono_proj/kb/adr/adr-001__x.md"
-cp "$SCRIPT" "$r_mono_proj/leap/scripts/qmd/qmd-config"
-cp "$PRE_COMMIT_SRC" "$r_mono_proj/leap/scripts/qmd/pre-commit-qmd"
-chmod +x "$r_mono_proj/leap/scripts/qmd/qmd-config" "$r_mono_proj/leap/scripts/qmd/pre-commit-qmd"
 
 set +e
 out_mono=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_mono_proj/leap/scripts/qmd/qmd-config" --repo-root "$r_mono_proj" --no-schedule 2>&1)
@@ -553,13 +559,9 @@ assert_absent "monorepo top-level pre-commit hook removed on --uninstall" "$r_mo
 
 echo "Test 15b: standard repository layout install and --uninstall"
 r_std="$WORK/std-hook-repo"
-mkdir -p "$r_std/kb/adr" "$r_std/scripts/qmd"
+seed_qmd_layout "$r_std" "scripts/qmd"
 git -C "$r_std" init -q
 git -C "$r_std" remote add origin "https://github.com/example-org/std-hook.git"
-: > "$r_std/kb/adr/adr-001__x.md"
-cp "$SCRIPT" "$r_std/scripts/qmd/qmd-config"
-cp "$PRE_COMMIT_SRC" "$r_std/scripts/qmd/pre-commit-qmd"
-chmod +x "$r_std/scripts/qmd/qmd-config" "$r_std/scripts/qmd/pre-commit-qmd"
 
 set +e
 out_std=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_std/scripts/qmd/qmd-config" --no-schedule 2>&1)
@@ -584,11 +586,7 @@ git -C "$r_parent" init -q
 git -C "$r_parent" remote add origin "https://github.com/example-org/parent-repo.git"
 mkdir -p "$r_parent/.git/modules"
 git init -q --separate-git-dir "$r_parent/.git/modules/child-sub" "$r_sub"
-mkdir -p "$r_sub/kb/adr" "$r_sub/leap/scripts/qmd"
-: > "$r_sub/kb/adr/adr-001__x.md"
-cp "$SCRIPT" "$r_sub/leap/scripts/qmd/qmd-config"
-cp "$PRE_COMMIT_SRC" "$r_sub/leap/scripts/qmd/pre-commit-qmd"
-chmod +x "$r_sub/leap/scripts/qmd/qmd-config" "$r_sub/leap/scripts/qmd/pre-commit-qmd"
+seed_qmd_layout "$r_sub" "leap/scripts/qmd"
 
 set +e
 out_sub=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_sub/leap/scripts/qmd/qmd-config" --repo-root "$r_sub" --no-schedule 2>&1)
@@ -608,15 +606,11 @@ assert_absent "parent repo pre-commit hook removed on submodule --uninstall" "$r
 echo "Test 15d: git worktree layout installs and uninstalls hook cleanly"
 r_wt_main="$WORK/wt-main"
 r_wt_linked="$WORK/wt-linked"
-mkdir -p "$r_wt_main/kb/adr" "$r_wt_main/leap/scripts/qmd"
+seed_qmd_layout "$r_wt_main" "leap/scripts/qmd"
 git -C "$r_wt_main" init -q
 git -C "$r_wt_main" config user.name "Test User"
 git -C "$r_wt_main" config user.email "test@example.com"
 git -C "$r_wt_main" remote add origin "https://github.com/example-org/wt-app.git"
-: > "$r_wt_main/kb/adr/adr-001__x.md"
-cp "$SCRIPT" "$r_wt_main/leap/scripts/qmd/qmd-config"
-cp "$PRE_COMMIT_SRC" "$r_wt_main/leap/scripts/qmd/pre-commit-qmd"
-chmod +x "$r_wt_main/leap/scripts/qmd/qmd-config" "$r_wt_main/leap/scripts/qmd/pre-commit-qmd"
 git -C "$r_wt_main" add .
 git -C "$r_wt_main" commit -q -m "init"
 git -C "$r_wt_main" worktree add -q "$r_wt_linked" -b wt-branch
@@ -638,11 +632,7 @@ assert_absent "worktree shared pre-commit hook removed on --uninstall" "$r_wt_ma
 
 echo "Test 15e: non-git directory skips hook wiring with graceful warning"
 r_nongit="$WORK/plain-nongit-dir"
-mkdir -p "$r_nongit/kb/adr" "$r_nongit/leap/scripts/qmd"
-: > "$r_nongit/kb/adr/adr-001__x.md"
-cp "$SCRIPT" "$r_nongit/leap/scripts/qmd/qmd-config"
-cp "$PRE_COMMIT_SRC" "$r_nongit/leap/scripts/qmd/pre-commit-qmd"
-chmod +x "$r_nongit/leap/scripts/qmd/qmd-config" "$r_nongit/leap/scripts/qmd/pre-commit-qmd"
+seed_qmd_layout "$r_nongit" "leap/scripts/qmd"
 
 set +e
 out_nongit=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_nongit/leap/scripts/qmd/qmd-config" --repo-root "$r_nongit" --no-schedule 2>&1)

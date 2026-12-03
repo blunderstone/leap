@@ -515,7 +515,7 @@ resolve_git_hooks_location() {
   # Preserve submodule redirect behavior when REPO_ROOT itself is a submodule
   # checkout (its .git file points into a parent repo's .git/modules/ rather
   # than a linked worktree's .git/worktrees/).
-  if [ -f "$REPO_ROOT/.git" ] && ! grep -q '/worktrees/' "$REPO_ROOT/.git" 2>/dev/null; then
+  if [ -f "$REPO_ROOT/.git" ] && ! grep -Eq '[/\\]worktrees[/\\]' "$REPO_ROOT/.git" 2>/dev/null; then
     local parent_dir parent_top
     parent_dir="$(cd "$REPO_ROOT/.." && pwd)"
     parent_top="$(git -C "$parent_dir" rev-parse --show-toplevel 2>/dev/null || true)"

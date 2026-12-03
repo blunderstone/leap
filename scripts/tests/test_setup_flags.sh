@@ -212,20 +212,26 @@ assert_exit_code "Second --no --gitignore run exits with 0" 0 "$code" "$out"
 agents_count_2=$(grep -cFx "/.agents/" .gitignore || true)
 assert_equals "Second run preserves /.agents/ idempotently (count remains 1)" "1" "$agents_count_2"
 
+# Helper for submodule .gitmodules layout fixtures (Tests 12-14)
+make_submod_fixture() { # repo_dir proj_dir gitmodules_path
+  local repo_dir="$1" proj_dir="$2" gm_path="$3"
+  mkdir -p "$proj_dir/leap/scripts"
+  git -C "$repo_dir" init -q
+  git -C "$repo_dir" config user.name "Test User"
+  git -C "$repo_dir" config user.email "test@example.com"
+  cat > "$repo_dir/.gitmodules" <<EOF
+[submodule "$gm_path"]
+	path = $gm_path
+	url = https://github.com/blunderstone/leap.git
+EOF
+  cp "$ROOT/scripts/setup-leap.sh" "$proj_dir/leap/scripts/"
+}
+
 # Test 12: Monorepo subdirectory .gitmodules detection (REQ-4)
 echo "Testing setup-leap.sh detects submodule in monorepo subdirectory (.gitmodules at top-level)..."
 MONO_REPO="$TEMP_DIR/monorepo-submod"
 MONO_SUB="$MONO_REPO/apps/balldata"
-mkdir -p "$MONO_SUB/leap/scripts"
-git -C "$MONO_REPO" init -q
-git -C "$MONO_REPO" config user.name "Test User"
-git -C "$MONO_REPO" config user.email "test@example.com"
-cat > "$MONO_REPO/.gitmodules" <<'EOF'
-[submodule "apps/balldata/leap"]
-	path = apps/balldata/leap
-	url = https://github.com/blunderstone/leap.git
-EOF
-cp "$ROOT/scripts/setup-leap.sh" "$MONO_SUB/leap/scripts/"
+make_submod_fixture "$MONO_REPO" "$MONO_SUB" "apps/balldata/leap"
 
 set +e
 out=$(cd "$MONO_SUB" && bash leap/scripts/setup-leap.sh --no --submodule-recurse < /dev/null 2>&1)
@@ -238,16 +244,7 @@ assert_equals "Monorepo subdir sets git config submodule.recurse=true" "true" "$
 # Test 13: Root-level submodule .gitmodules detection
 echo "Testing setup-leap.sh detects root-level leap submodule (.gitmodules at root)..."
 ROOT_SUBMOD="$TEMP_DIR/root-submod"
-mkdir -p "$ROOT_SUBMOD/leap/scripts"
-git -C "$ROOT_SUBMOD" init -q
-git -C "$ROOT_SUBMOD" config user.name "Test User"
-git -C "$ROOT_SUBMOD" config user.email "test@example.com"
-cat > "$ROOT_SUBMOD/.gitmodules" <<'EOF'
-[submodule "leap"]
-	path = leap
-	url = https://github.com/blunderstone/leap.git
-EOF
-cp "$ROOT/scripts/setup-leap.sh" "$ROOT_SUBMOD/leap/scripts/"
+make_submod_fixture "$ROOT_SUBMOD" "$ROOT_SUBMOD" "leap"
 
 set +e
 out=$(cd "$ROOT_SUBMOD" && bash leap/scripts/setup-leap.sh --no --submodule-recurse < /dev/null 2>&1)
@@ -261,16 +258,7 @@ assert_equals "Root-level submodule sets git config submodule.recurse=true" "tru
 echo "Testing setup-leap.sh skips submodule.recurse when .gitmodules does not match leap path..."
 NON_SUBMOD="$TEMP_DIR/non-submod"
 NON_SUB="$NON_SUBMOD/apps/balldata"
-mkdir -p "$NON_SUB/leap/scripts"
-git -C "$NON_SUBMOD" init -q
-git -C "$NON_SUBMOD" config user.name "Test User"
-git -C "$NON_SUBMOD" config user.email "test@example.com"
-cat > "$NON_SUBMOD/.gitmodules" <<'EOF'
-[submodule "other/leap"]
-	path = other/leap
-	url = https://github.com/blunderstone/leap.git
-EOF
-cp "$ROOT/scripts/setup-leap.sh" "$NON_SUB/leap/scripts/"
+make_submod_fixture "$NON_SUBMOD" "$NON_SUB" "other/leap"
 
 set +e
 out=$(cd "$NON_SUB" && bash leap/scripts/setup-leap.sh --no --submodule-recurse < /dev/null 2>&1)
