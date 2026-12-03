@@ -113,14 +113,14 @@ Accurate detection requires context-aware parsing beyond naive line regexes: tra
 
 ## Success Criteria
 
-- [ ] `MD-MATH-001` detects Pattern A (ampersand collisions inside `$...$`), Pattern B (unescaped currency `$` patterns when `currency_detection: true`), and Pattern C (unbalanced `$` delimiters in paragraphs, list items, and table rows).
-- [ ] Fenced code blocks, indented code blocks, inline code spans (single and multi-backtick), raw HTML/`<script>`/`<style>` blocks, display math (`$$...$$`), already-escaped `\$`, and legitimate inline LaTeX math (e.g., `$E = mc^2$`, `$O(1)$`) produce zero false positives and are never modified by `--fix`.
-- [ ] `--fix` and `--fix --dry-run` safely and idempotently escape colliding/currency `$` to `\$` in both `conservative` and `aggressive` strategies without leaving unmatched trailing delimiters or double-escaping.
-- [ ] `.check-md.yml` supports configuring `no-unescaped-dollar-math-collision` and `MD-MATH-001` with `enabled`, `severity` (defaulting to `warning` while Rules 1–5 keep default `error`), `currency_detection`, and `flavor_target` (`commonmark`, `github`, `katex`, `intellij`), with graceful validation/fallback on invalid option values.
-- [ ] Existing `check-md` ignore comments (`check-md-ignore`, `check-md-ignore-next`, `check-md-ignore-begin`/`end`) suppress `MD-MATH-001` violations consistently.
-- [ ] All CLI output formats (`text`, `json`, `github`) and compliance reporting (`--report`) handle `MD-MATH-001` cleanly.
-- [ ] Code coverage meets or exceeds 90% for new and modified modules, and `scripts/run-all-checks.sh` (including `pytest` and `check-md`) passes with zero failures.
-- [ ] `check-md/README.md` accurately documents `MD-MATH-001` and its configuration options.
+- [x] `MD-MATH-001` detects Pattern A (ampersand collisions inside `$...$`), Pattern B (unescaped currency `$` patterns when `currency_detection: true`), and Pattern C (unbalanced `$` delimiters in paragraphs, list items, and table rows).
+- [x] Fenced code blocks, indented code blocks, inline code spans (single and multi-backtick), raw HTML/`<script>`/`<style>` blocks, display math (`$$...$$`), already-escaped `\$`, and legitimate inline LaTeX math (e.g., `$E = mc^2$`, `$O(1)$`) produce zero false positives and are never modified by `--fix`.
+- [x] `--fix` and `--fix --dry-run` safely and idempotently escape colliding/currency `$` to `\$` in both `conservative` and `aggressive` strategies without leaving unmatched trailing delimiters or double-escaping.
+- [x] `.check-md.yml` supports configuring `no-unescaped-dollar-math-collision` and `MD-MATH-001` with `enabled`, `severity` (defaulting to `warning` while Rules 1–5 keep default `error`), `currency_detection`, and `flavor_target` (`commonmark`, `github`, `katex`, `intellij`), with graceful validation/fallback on invalid option values.
+- [x] Existing `check-md` ignore comments (`check-md-ignore`, `check-md-ignore-next`, `check-md-ignore-begin`/`end`) suppress `MD-MATH-001` violations consistently.
+- [x] All CLI output formats (`text`, `json`, `github`) and compliance reporting (`--report`) handle `MD-MATH-001` cleanly.
+- [x] Code coverage meets or exceeds 90% for new and modified modules, and `scripts/run-all-checks.sh` (including `pytest` and `check-md`) passes with zero failures.
+- [x] `check-md/README.md` accurately documents `MD-MATH-001` and its configuration options.
 
 ## Constraints
 
