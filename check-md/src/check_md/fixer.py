@@ -19,12 +19,12 @@ limitations under the License.
 """
 
 from pathlib import Path
-from typing import List
 
+from .checker import MarkdownChecker, resolve_configured_rules
 from .config import CheckMdConfig
 from .formatting import format_violation_display
-from .models import FileResult, Violation
-from .rules import FixStrategy, Rule, get_all_rules
+from .models import FileResult
+from .rules import FixStrategy
 
 
 class FileFixer:
@@ -42,9 +42,7 @@ class FileFixer:
             config: Optional CheckMdConfig controlling which rules are enabled
         """
         self.config = config
-        rules = get_all_rules()
-        if config is not None:
-            rules = [r for r in rules if config.is_rule_enabled(r.rule_id)]
+        rules = resolve_configured_rules(config=config)
         self.rules = {rule.rule_id: rule for rule in rules}
         self.strategy = strategy
 
@@ -117,7 +115,7 @@ class FileFixer:
         """
         return 6 if self.strategy == FixStrategy.AGGRESSIVE else 1
 
-    def _apply_fixes_pass(self, lines: List[str], result: FileResult) -> tuple[List[str], int]:
+    def _apply_fixes_pass(self, lines: list[str], result: FileResult) -> tuple[list[str], int]:
         """Apply fixes for a single pass through violations.
 
         Args:
@@ -159,10 +157,8 @@ class FileFixer:
             RuntimeError: If fix logic is broken (no fixes applied but violations remain)
             RuntimeError: If max iterations exceeded with violations remaining
         """
-        # Re-check for violations
-        from .checker import MarkdownChecker
-
-        checker = MarkdownChecker(rules=list(self.rules.values()), config=self.config)
+        # Re-check using the already-filtered and severity-configured active rule set
+        checker = MarkdownChecker(rules=list(self.rules.values()))
         result = checker.check_file(file_path)
 
         # If no violations remain, we're done
@@ -187,7 +183,7 @@ class FileFixer:
 
         return True, result
 
-    def preview_fixes(self, file_path: Path, result: FileResult) -> List[str]:
+    def preview_fixes(self, file_path: Path, result: FileResult) -> list[str]:
         """Preview what fixes would be applied without modifying file.
 
         Args:
@@ -201,7 +197,7 @@ class FileFixer:
             return []
 
         lines = self._read_file(file_path)
-        previews: List[str] = []
+        previews: list[str] = []
 
         # Sort violations by line number (descending)
         sorted_violations = sorted(result.violations, key=lambda v: v.line_number, reverse=True)
@@ -227,7 +223,7 @@ class FileFixer:
 
         return previews
 
-    def _read_file(self, file_path: Path) -> List[str]:
+    def _read_file(self, file_path: Path) -> list[str]:
         """Read file preserving line endings.
 
         Args:
@@ -240,7 +236,7 @@ class FileFixer:
             FileNotFoundError: If file doesn't exist
             PermissionError: If file can't be read
         """
-        with open(file_path, "r", encoding="utf-8", newline="") as f:
+        with open(file_path, encoding="utf-8", newline="") as f:
             # Read with newline="" to preserve original line endings
             content = f.read()
 
@@ -256,7 +252,7 @@ class FileFixer:
 
         return lines
 
-    def _write_file(self, file_path: Path, lines: List[str]) -> None:
+    def _write_file(self, file_path: Path, lines: list[str]) -> None:
         """Write file preserving line endings.
 
         Args:
@@ -269,7 +265,7 @@ class FileFixer:
         with open(file_path, "w", encoding="utf-8", newline="") as f:
             f.writelines(lines)
 
-    def _create_backup(self, file_path: Path, lines: List[str]) -> None:
+    def _create_backup(self, file_path: Path, lines: list[str]) -> None:
         """Create backup file with .bak extension.
 
         Args:

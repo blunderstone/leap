@@ -20,11 +20,37 @@ limitations under the License.
 
 import copy
 from pathlib import Path
-from typing import Union
 
 from .config import CheckMdConfig
 from .models import FileResult, Severity
 from .rules import Rule, build_ignore_set, get_all_rules
+
+
+def resolve_configured_rules(
+    rules: list[Rule] | None = None,
+    config: CheckMdConfig | None = None,
+) -> list[Rule]:
+    """Filter rules and apply configured severities without mutating caller instances.
+
+    Args:
+        rules: Base rules to evaluate (defaults to all rules from get_all_rules())
+        config: Optional CheckMdConfig controlling rule enablement and severity
+
+    Returns:
+        List of active Rule instances with configured severities applied
+    """
+    base_rules = rules if rules is not None else get_all_rules()
+    if config is None:
+        return base_rules
+
+    configured_rules: list[Rule] = []
+    for rule in base_rules:
+        if not config.is_rule_enabled(rule.rule_id):
+            continue
+        configured_rule = copy.copy(rule)
+        configured_rule.severity = Severity(config.get_rule_severity(rule.rule_id))
+        configured_rules.append(configured_rule)
+    return configured_rules
 
 
 class MarkdownChecker:
@@ -46,21 +72,9 @@ class MarkdownChecker:
             config: Optional CheckMdConfig controlling rule enablement and severity
         """
         self.config = config
-        base_rules = rules if rules is not None else get_all_rules()
+        self.rules = resolve_configured_rules(rules=rules, config=config)
 
-        if config is not None:
-            configured_rules: list[Rule] = []
-            for rule in base_rules:
-                if not config.is_rule_enabled(rule.rule_id):
-                    continue
-                configured_rule = copy.copy(rule)
-                configured_rule.severity = Severity(config.get_rule_severity(rule.rule_id))
-                configured_rules.append(configured_rule)
-            self.rules = configured_rules
-        else:
-            self.rules = base_rules
-
-    def check_file(self, file_path: Union[str, Path]) -> FileResult:
+    def check_file(self, file_path: str | Path) -> FileResult:
         """Check a single Markdown file against all rules.
 
         Reads the file, runs all configured rules, aggregates violations,
@@ -85,7 +99,7 @@ class MarkdownChecker:
             raise ValueError(f"Not a Markdown file: {path}")
 
         # Read file
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             lines = f.readlines()
 
         # Remove trailing newlines but preserve line structure
@@ -111,7 +125,7 @@ class MarkdownChecker:
             total_lines=len(lines),
         )
 
-    def check_files(self, file_paths: list[Union[str, Path]]) -> list[FileResult]:
+    def check_files(self, file_paths: list[str | Path]) -> list[FileResult]:
         """Check multiple Markdown files.
 
         Checks each file independently, skipping files that don't exist
