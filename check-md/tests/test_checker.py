@@ -24,7 +24,9 @@ from pathlib import Path
 import pytest
 
 from check_md.checker import MarkdownChecker
+from check_md.config import CheckMdConfig, RuleConfig
 from check_md.models import Severity
+from check_md.rules import Rule1SemanticHeadings, Rule2BlockSeparation
 
 
 @pytest.fixture
@@ -213,4 +215,162 @@ class TestMarkdownChecker:
             assert "ADR-008" not in description, f"Rule {rule_id} description contains 'ADR-008'"
             assert "ADR 008" not in docstring, f"Rule {rule_id} docstring contains 'ADR 008'"
             assert "ADR-008" not in docstring, f"Rule {rule_id} docstring contains 'ADR-008'"
+
+
+class TestMarkdownCheckerConfig:
+    """Tests for CheckMdConfig integration in MarkdownChecker."""
+
+    ALL_FIVE_VIOLATIONS_MD = (
+        "# Title\n"
+        "\n"
+        "**Pseudo Heading**\n"  # Rule 1
+        "\n"
+        "Paragraph text\n"
+        "- List without blank line\n"  # Rule 2
+        "\n"
+        "### Skipped Level 2\n"  # Rule 3
+        "\n"
+        "```markdown\n"  # Rule 4
+        "```python\n"
+        "print('hi')\n"
+        "```\n"
+        "```\n"
+        "\n"
+        "**Author:** Jane Doe\n"  # Rule 5
+        "**Date:** 2026-12-02\n"
+    )
+
+    def test_config_none_preserves_default_behavior(self, tmp_path: Path) -> None:
+        """MarkdownChecker(config=None) should run all 5 rules at Severity.ERROR."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(self.ALL_FIVE_VIOLATIONS_MD, encoding="utf-8")
+
+        checker = MarkdownChecker(config=None)
+        result = checker.check_file(md_file)
+
+        rule_ids = {v.rule_id for v in result.violations}
+        assert rule_ids == {
+            "ADR-002-R1",
+            "ADR-002-R2",
+            "ADR-002-R3",
+            "ADR-002-R4",
+            "ADR-002-R5",
+        }
+        assert all(v.severity == Severity.ERROR for v in result.violations)
+        assert result.error_count == len(result.violations)
+        assert result.warning_count == 0
+        assert result.info_count == 0
+
+    def test_config_disables_rule_2_while_keeping_other_rules(self, tmp_path: Path) -> None:
+        """Disabling rule_2 via dict config should suppress ADR-002-R2 only."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "# Title\n\n**Pseudo Heading**\n\nParagraph\n- Missing blank line\n",
+            encoding="utf-8",
+        )
+        config = CheckMdConfig(rules={"rule_2": RuleConfig(enabled=False)})
+
+        checker = MarkdownChecker(config=config)
+        result = checker.check_file(md_file)
+
+        rule_ids = [v.rule_id for v in result.violations]
+        assert "ADR-002-R2" not in rule_ids
+        assert "ADR-002-R1" in rule_ids
+
+    @pytest.mark.parametrize(
+        ("config_key", "disabled_rule_id"),
+        [
+            ("rule_1", "ADR-002-R1"),
+            ("rule_2", "ADR-002-R2"),
+            ("rule_3", "ADR-002-R3"),
+            ("rule_4", "ADR-002-R4"),
+            ("rule_5", "ADR-002-R5"),
+            ("ADR-002-R1", "ADR-002-R1"),
+            ("ADR-002-R3", "ADR-002-R3"),
+            ("ADR-002-R5", "ADR-002-R5"),
+        ],
+    )
+    def test_config_disables_each_rule_via_short_key_or_full_id(
+        self, tmp_path: Path, config_key: str, disabled_rule_id: str
+    ) -> None:
+        """Disabling any rule via short key or full ID should suppress only that rule."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(self.ALL_FIVE_VIOLATIONS_MD, encoding="utf-8")
+        config_path = tmp_path / ".check-md.yml"
+        config_path.write_text(f"rules:\n  {config_key}: false\n", encoding="utf-8")
+        config = CheckMdConfig.load(config_path)
+
+        checker = MarkdownChecker(config=config)
+        result = checker.check_file(md_file)
+
+        found_ids = {v.rule_id for v in result.violations}
+        assert disabled_rule_id not in found_ids
+        expected_remaining = {
+            "ADR-002-R1",
+            "ADR-002-R2",
+            "ADR-002-R3",
+            "ADR-002-R4",
+            "ADR-002-R5",
+        } - {disabled_rule_id}
+        assert found_ids == expected_remaining
+
+    def test_config_applies_warning_and_info_severities(self, tmp_path: Path) -> None:
+        """Configured warning and info severities should propagate to FileResult counts."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "# Title\n"
+            "\n"
+            "**Pseudo Heading**\n"  # Rule 1 -> error (default)
+            "\n"
+            "Paragraph\n"
+            "- List without blank\n"  # Rule 2 -> warning
+            "\n"
+            "### Skipped Level 2\n",  # Rule 3 -> info
+            encoding="utf-8",
+        )
+        config = CheckMdConfig(
+            rules={
+                "rule_2": RuleConfig(enabled=True, severity="warning"),
+                "rule_3": RuleConfig(enabled=True, severity="info"),
+            }
+        )
+
+        checker = MarkdownChecker(config=config)
+        result = checker.check_file(md_file)
+
+        by_rule = {v.rule_id: v.severity for v in result.violations}
+        assert by_rule == {
+            "ADR-002-R1": Severity.ERROR,
+            "ADR-002-R2": Severity.WARNING,
+            "ADR-002-R3": Severity.INFO,
+        }
+        assert result.error_count == 1
+        assert result.warning_count == 1
+        assert result.info_count == 1
+
+    def test_explicit_rules_with_config_applies_filtering_without_mutating_caller_rules(
+        self, tmp_path: Path
+    ) -> None:
+        """Passing explicit rules alongside config should filter and set severity safely."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "# Title\n\n**Pseudo Heading**\n\nParagraph\n- Missing blank\n",
+            encoding="utf-8",
+        )
+        rule1 = Rule1SemanticHeadings()
+        rule2 = Rule2BlockSeparation()
+        config = CheckMdConfig(
+            rules={
+                "rule_1": RuleConfig(enabled=True, severity="warning"),
+                "rule_2": RuleConfig(enabled=False),
+            }
+        )
+
+        checker = MarkdownChecker(rules=[rule1, rule2], config=config)
+        result = checker.check_file(md_file)
+
+        assert len(result.violations) == 1
+        assert result.violations[0].rule_id == "ADR-002-R1"
+        assert result.violations[0].severity == Severity.WARNING
+        assert rule1.severity == Severity.ERROR, "caller-provided rule instance must not be mutated"
 

@@ -103,15 +103,19 @@ class Rule(ABC):
     Can override check_file() for rules requiring full file analysis.
     """
 
-    def __init__(self, rule_id: str, description: str) -> None:
+    def __init__(
+        self, rule_id: str, description: str, severity: Severity = Severity.ERROR
+    ) -> None:
         """Initialize rule.
 
         Args:
             rule_id: Unique identifier (e.g., "ADR-002-R1")
             description: Human-readable description
+            severity: Severity attached to emitted violations (default: Severity.ERROR)
         """
         self.rule_id = rule_id
         self.description = description
+        self.severity = severity
 
     @abstractmethod
     def check_line(self, context: LineContext) -> list[Violation]:
@@ -204,10 +208,11 @@ class Rule1SemanticHeadings(Rule):
     # It only matches when there's NO content after the bold text (except optional colon).
     BOLD_HEADING_PATTERN = re.compile(r"^(\s*(?:[-*+]\s+)?)\*\*([^*]+)\*\*\s*:?\s*$")
 
-    def __init__(self) -> None:
+    def __init__(self, severity: Severity = Severity.ERROR) -> None:
         super().__init__(
             rule_id="ADR-002-R1",
             description="Use semantic headings (##, ###) not bold text for structure",
+            severity=severity,
         )
 
     def check_line(self, context: LineContext) -> list[Violation]:
@@ -257,7 +262,7 @@ class Rule1SemanticHeadings(Rule):
                     Violation(
                         rule_id=self.rule_id,
                         line_number=context.line_number,
-                        severity=Severity.ERROR,
+                        severity=self.severity,
                         message="Standalone bold text should be a heading",
                         context=line.strip(),
                         fix_hint=f"Replace with: ## {bold_text}",
@@ -327,10 +332,11 @@ class Rule2BlockSeparation(Rule):
     HORIZONTAL_RULE_PATTERN = re.compile(r"^\s*(?:---+|\*\*\*+|___+)\s*$")  # HR
     TABLE_PATTERN = re.compile(r"^\s*\|")  # Table row
 
-    def __init__(self) -> None:
+    def __init__(self, severity: Severity = Severity.ERROR) -> None:
         super().__init__(
             rule_id="ADR-002-R2",
             description="Blank lines required before block-level constructs",
+            severity=severity,
         )
 
     def check_file(self, lines: list[str]) -> list[Violation]:
@@ -511,7 +517,7 @@ class Rule2BlockSeparation(Rule):
         return Violation(
             rule_id=self.rule_id,
             line_number=context.line_number,
-            severity=Severity.ERROR,
+            severity=self.severity,
             message=f"Missing blank line before {construct_type}",
             context=context.line.strip(),
             fix_hint="Add blank line before this element",
@@ -560,10 +566,11 @@ class Rule3HeadingIncrement(Rule):
     # Pattern to match heading lines: ^#{1,6}\s+
     HEADING_PATTERN = re.compile(r"^(#{1,6})\s+")
 
-    def __init__(self) -> None:
+    def __init__(self, severity: Severity = Severity.ERROR) -> None:
         super().__init__(
             rule_id="ADR-002-R3",
             description="Heading levels should only increment by 1",
+            severity=severity,
         )
 
     def check_line(self, context: LineContext) -> list[Violation]:
@@ -626,7 +633,7 @@ class Rule3HeadingIncrement(Rule):
                     Violation(
                         rule_id=self.rule_id,
                         line_number=line_num,
-                        severity=Severity.ERROR,
+                        severity=self.severity,
                         message="Incomplete heading structure (TODO placeholder from previous fix)",
                         context=line.strip(),
                         fix_hint="Resolve document structure or use --aggressive to apply cascade fixes",
@@ -647,7 +654,7 @@ class Rule3HeadingIncrement(Rule):
                     Violation(
                         rule_id=self.rule_id,
                         line_number=line_num,
-                        severity=Severity.ERROR,
+                        severity=self.severity,
                         message=f"Heading level increased by {increment} "
                         f"(from {'#' * previous_heading_level} to {'#' * current_level})",
                         context=line.strip(),
@@ -908,10 +915,11 @@ class Rule4NestedCodeBlocks(Rule):
 
     CODE_FENCE_PATTERN = re.compile(r"^(`{3,})(\w*)\s*$")
 
-    def __init__(self) -> None:
+    def __init__(self, severity: Severity = Severity.ERROR) -> None:
         super().__init__(
             rule_id="ADR-002-R4",
             description="Nested code blocks must use longer fence for outer block",
+            severity=severity,
         )
 
     def check_file(self, lines: list[str]) -> list[Violation]:
@@ -976,7 +984,7 @@ class Rule4NestedCodeBlocks(Rule):
                             Violation(
                                 rule_id=self.rule_id,
                                 line_number=current_block_line,
-                                severity=Severity.ERROR,
+                                severity=self.severity,
                                 message=(
                                     f"Nested code block detected: outer block uses {current_block_len} "
                                     f"backticks but inner block at line {line_num} uses {fence_len}"
@@ -1096,10 +1104,11 @@ class Rule5LabelValueSequences(Rule):
     # Pattern to detect <br> tag at end of line (various formats)
     BR_TAG_PATTERN = re.compile(r'<br\s*/?>[\s\n]*$', re.IGNORECASE)
 
-    def __init__(self) -> None:
+    def __init__(self, severity: Severity = Severity.ERROR) -> None:
         super().__init__(
             rule_id="ADR-002-R5",
             description="Label-value sequences require <br> tags between lines",
+            severity=severity,
         )
 
     def check_line(self, context: LineContext) -> list[Violation]:
@@ -1170,7 +1179,7 @@ class Rule5LabelValueSequences(Rule):
                     Violation(
                         rule_id=self.rule_id,
                         line_number=line_num,
-                        severity=Severity.ERROR,
+                        severity=self.severity,
                         message="Label-value line missing <br> tag (next line is also a label-value)",
                         context=line.strip(),
                         fix_hint="Add <br> at end of line to prevent wrapping with next line",

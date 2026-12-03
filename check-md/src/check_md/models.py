@@ -28,6 +28,7 @@ class Severity(Enum):
 
     ERROR = "error"
     WARNING = "warning"
+    INFO = "info"
 
 
 @dataclass
@@ -37,7 +38,7 @@ class Violation:
     Attributes:
         rule_id: Rule identifier (e.g., "ADR-002-R1")
         line_number: Line number where violation occurs (1-indexed)
-        severity: Violation severity (ERROR or WARNING)
+        severity: Violation severity (ERROR, WARNING, or INFO)
         message: Human-readable description of the violation
         context: The offending line or relevant snippet
         fix_hint: Optional suggestion for auto-fix
@@ -57,7 +58,7 @@ class Violation:
             Human-readable string representation with line number, severity,
             message, context, and optional fix hint.
         """
-        severity_str = "ERROR" if self.severity == Severity.ERROR else "WARNING"
+        severity_str = self.severity.value.upper()
         fix = f"\n  Hint: {self.fix_hint}" if self.fix_hint else ""
 
         # Convert rule_id like "ADR-002-R1" to "Rule 1"
@@ -130,6 +131,15 @@ class FileResult:
             Number of WARNING severity violations
         """
         return sum(1 for v in self.violations if v.severity == Severity.WARNING)
+
+    @property
+    def info_count(self) -> int:
+        """Count INFO severity violations.
+
+        Returns:
+            Number of INFO severity violations
+        """
+        return sum(1 for v in self.violations if v.severity == Severity.INFO)
 
 
 @dataclass
