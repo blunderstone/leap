@@ -388,12 +388,15 @@ check-md --staged
 Create `.check-md.yml` in your repository root:
 
 ```yaml
-# Rule configuration
+# Rule configuration (supports short keys rule_1..rule_5 or full IDs ADR-002-R1..ADR-002-R5)
 rules:
   rule_1:
     enabled: true
     severity: error  # error, warning, info
   rule_2:
+    enabled: true
+    severity: error
+  rule_3:
     enabled: true
     severity: error
   rule_4:
@@ -403,7 +406,7 @@ rules:
     enabled: true
     severity: error
 
-# Scoring thresholds
+# Scoring thresholds (applied in --report mode)
 scoring:
   minimum_project_score: 80
   minimum_module_score: 75
@@ -414,6 +417,12 @@ exclude:
   - "build/**"
   - "*.generated.md"
 ```
+
+### Configuration Behavior
+
+- **Rule Enablement (`enabled`):** Disabled rules (`enabled: false` or `rule_2: false`) are skipped during checking, `--report` scoring, `--fix` (both `conservative` and `aggressive`), `--fix --dry-run`, and `--clean-backups`.
+- **Rule Severity (`severity`):** Controls output styling (`error` = red / `::error`, `warning` = yellow / `::warning`, `info` = cyan / `::notice`) and exit codes. Only `error`-severity violations cause a non-zero exit code (`1`); `warning` and `info` violations are reported while exiting `0`.
+- **Scoring Thresholds (`scoring`):** In `--report` mode, `minimum_project_score` supplies the default project threshold (overridden when `--min-score` is explicitly passed on the CLI; built-in fallback is `80.0`). When `minimum_module_score` is set, every module is evaluated individually and any module below the threshold exits `1`.
 
 ## Ignore Comments
 
@@ -478,8 +487,8 @@ See `templates/` directory for:
 
 ## Exit Codes
 
-- `0` - Success (no violations or score above threshold)
-- `1` - Violations found or score below threshold
+- `0` - Success (no `error`-severity violations, or all score thresholds met in `--report` mode)
+- `1` - One or more `error`-severity violations found, or project/module score below threshold in `--report` mode
 - `2` - Error (file not found, invalid arguments, etc.)
 
 ## Examples

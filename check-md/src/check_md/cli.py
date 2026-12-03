@@ -27,10 +27,10 @@ import pathspec
 import typer
 
 from .checker import MarkdownChecker
-from .config import CheckMdConfig
+from .config import DEFAULT_MINIMUM_PROJECT_SCORE, CheckMdConfig
 from .fixer import FileFixer
 from .formatting import format_rule_id_for_display, format_violation_display
-from .models import FileResult
+from .models import FileResult, Severity
 from .scorer import calculate_project_score, format_score_indicator
 
 app = typer.Typer(
@@ -57,19 +57,7 @@ def find_config_file() -> Optional[Path]:
     Returns:
         Path to config file or None if not found
     """
-    current = Path.cwd().resolve()
-
-    while True:
-        config_path = current / ".check-md.yml"
-        if config_path.exists():
-            return config_path
-
-        parent = current.parent
-        if parent == current:  # Reached root
-            break
-        current = parent
-
-    return None
+    return CheckMdConfig.find_config(Path.cwd())
 
 
 def load_config() -> Optional[CheckMdConfig]:
@@ -218,7 +206,12 @@ def format_text_output(results: List[FileResult], verbose: bool) -> str:
         for violation in result.violations:
             # Format: file.md:42: message [Rule 1]
             formatted = format_violation_display(violation)
-            severity_color = typer.colors.RED if violation.severity.value == "error" else typer.colors.YELLOW
+            if violation.severity == Severity.ERROR:
+                severity_color = typer.colors.RED
+            elif violation.severity == Severity.WARNING:
+                severity_color = typer.colors.YELLOW
+            else:
+                severity_color = typer.colors.CYAN
             styled = typer.style(formatted, fg=severity_color)
 
             output_lines.append(
@@ -275,7 +268,12 @@ def format_github_output(results: List[FileResult]) -> str:
     for result in results:
         for violation in result.violations:
             # GitHub Actions annotation format: title=message::[Rule N]
-            level = "error" if violation.severity.value == "error" else "warning"
+            if violation.severity == Severity.ERROR:
+                level = "error"
+            elif violation.severity == Severity.WARNING:
+                level = "warning"
+            else:
+                level = "notice"
             formatted = format_violation_display(violation, separator="::")
             output_lines.append(
                 f"::{level} file={result.file_path},line={violation.line_number},"
@@ -444,10 +442,10 @@ def main(
         "--sort",
         help="Sort order for score report (requires --report)",
     ),
-    min_score: float = typer.Option(
-        80.0,
+    min_score: Optional[float] = typer.Option(
+        None,
         "--min-score",
-        help="Minimum acceptable score (exit code 1 if below)",
+        help="Minimum acceptable project score (overrides .check-md.yml; default: 80.0)",
     ),
     fix: bool = typer.Option(
         False,
@@ -494,9 +492,9 @@ def main(
 
     Exit codes:
 
-      0: No violations found
+      0: No error-severity violations found (or score thresholds met in --report mode)
 
-      1: Violations found
+      1: Error-severity violations found (or score below threshold in --report mode)
 
       2: Error occurred
     """
@@ -543,8 +541,8 @@ def main(
         # Handle clean-backups operation (without fix)
         if clean_backups and not fix:
             from check_md.rules import FixStrategy
-            checker = MarkdownChecker()
-            fixer = FileFixer(strategy=FixStrategy.NONE)  # Strategy doesn't matter for cleanup
+            checker = MarkdownChecker(config=config)
+            fixer = FileFixer(strategy=FixStrategy.NONE, config=config)
             cleaned_count = 0
             skipped_count = 0
 
@@ -581,7 +579,7 @@ def main(
                 raise typer.Exit(code=0 if skipped_count == 0 else 1)
 
         # Check all files
-        checker = MarkdownChecker()
+        checker = MarkdownChecker(config=config)
         results = checker.check_files(file_list)
 
         # Determine fix strategy
@@ -614,7 +612,7 @@ def main(
         if strategy != FixStrategy.NONE:
             if dry_run:
                 # Preview mode: show what would be fixed
-                fixer = FileFixer(strategy=strategy)
+                fixer = FileFixer(strategy=strategy, config=config)
                 for result in results:
                     if result.violations:
                         typer.echo(f"\n{typer.style(result.file_path, bold=True)}")
@@ -625,7 +623,7 @@ def main(
                 raise typer.Exit(code=0)
             else:
                 # Actually fix files
-                fixer = FileFixer(strategy=strategy)
+                fixer = FileFixer(strategy=strategy, config=config)
                 total_fixed = 0
                 for result in results:
                     if result.violations:
@@ -657,6 +655,7 @@ def main(
         total_violations = sum(len(r.violations) for r in results)
         total_errors = sum(r.error_count for r in results)
         total_warnings = sum(r.warning_count for r in results)
+        total_infos = sum(r.info_count for r in results)
         files_with_violations = sum(1 for r in results if r.violations)
 
         # Show score report if requested
@@ -664,21 +663,55 @@ def main(
             score_output = format_score_report(results, sort_by)
             typer.echo(score_output)
 
-            # Check minimum score threshold
-            project = calculate_project_score(results)
-            if project.score < min_score:
-                typer.secho(
-                    f"\n✗ Score {project.score:.1f}% below minimum threshold of {min_score:.1f}%",
-                    fg=typer.colors.RED,
-                    err=True,
+            # Resolve effective project threshold: CLI flag > config > built-in default
+            effective_min_score = (
+                min_score
+                if min_score is not None
+                else (
+                    config.scoring.minimum_project_score
+                    if config is not None
+                    else DEFAULT_MINIMUM_PROJECT_SCORE
                 )
+            )
+            min_module_score = config.scoring.minimum_module_score if config is not None else None
+
+            # Evaluate project and per-module score thresholds
+            project = calculate_project_score(results)
+            project_failed = project.score < effective_min_score
+            failing_modules = (
+                [m for m in project.module_scores if m.score < min_module_score]
+                if min_module_score is not None
+                else []
+            )
+
+            if project_failed or failing_modules:
+                if project_failed:
+                    typer.secho(
+                        f"\n✗ Score {project.score:.1f}% below minimum threshold "
+                        f"of {effective_min_score:.1f}%",
+                        fg=typer.colors.RED,
+                        err=True,
+                    )
+                for module in failing_modules:
+                    typer.secho(
+                        f"✗ Module '{module.module_path}' score {module.score:.1f}% below "
+                        f"minimum module threshold of {min_module_score:.1f}%",
+                        fg=typer.colors.RED,
+                        err=True,
+                    )
                 raise typer.Exit(code=1)
-            else:
+
+            typer.secho(
+                f"\n✓ Score {project.score:.1f}% meets minimum threshold "
+                f"of {effective_min_score:.1f}%",
+                fg=typer.colors.GREEN,
+            )
+            if min_module_score is not None:
                 typer.secho(
-                    f"\n✓ Score {project.score:.1f}% meets minimum threshold of {min_score:.1f}%",
+                    f"✓ All modules meet minimum module threshold of {min_module_score:.1f}%",
                     fg=typer.colors.GREEN,
                 )
-                raise typer.Exit(code=0)
+            raise typer.Exit(code=0)
 
         # Format output (non-report mode)
         if format == "json":
@@ -696,15 +729,18 @@ def main(
             if not quiet:
                 typer.echo(f"\n{len(file_list)} files checked")
                 if total_violations > 0:
+                    counts_str = f"{total_errors} errors, {total_warnings} warnings"
+                    if total_infos > 0:
+                        counts_str += f", {total_infos} info"
                     typer.echo(
                         f"{total_violations} violations in {files_with_violations} files "
-                        f"({total_errors} errors, {total_warnings} warnings)"
+                        f"({counts_str})"
                     )
                 else:
                     typer.secho("✓ No violations found", fg=typer.colors.GREEN)
 
-        # Exit with appropriate code
-        if total_violations > 0:
+        # Exit with appropriate code (only error-severity violations fail the run)
+        if total_errors > 0:
             raise typer.Exit(code=1)
         else:
             raise typer.Exit(code=0)
