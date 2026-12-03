@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Optional, Set
 
+from .config import DEFAULT_MATH_FLAVOR, VALID_FLAVOR_TARGETS
 from .models import LineContext, Severity, Violation
 
 
@@ -1233,9 +1234,8 @@ class Rule5LabelValueSequences(Rule):
         return lines
 
 
-VALID_MATH_FLAVORS = frozenset({"commonmark", "github", "katex", "intellij"})
+VALID_MATH_FLAVORS = VALID_FLAVOR_TARGETS
 STRICT_MATH_FLAVORS = frozenset({"katex", "intellij"})
-DEFAULT_MATH_FLAVOR = "github"
 
 
 @dataclass(frozen=True, slots=True)
