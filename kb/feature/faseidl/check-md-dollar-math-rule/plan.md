@@ -127,10 +127,10 @@ This plan implements rule `MD-MATH-001` (`no-unescaped-dollar-math-collision`) a
 
 ### Success Criteria
 
-- [ ] `fix_violation()` escapes all offending unescaped `$` characters (Patterns A, B, and C) to `\$` without leaving trailing unmatched delimiters.
-- [ ] Inline code spans, fenced/indented code blocks, HTML/`<script>`/`<style>`, display math, legitimate inline LaTeX math, already-escaped `\$`, and line endings are preserved verbatim.
-- [ ] Auto-fix is idempotent and converges with zero errors under both `FixStrategy.CONSERVATIVE` and `FixStrategy.AGGRESSIVE` in `FileFixer` (and previews accurately via `preview_fixes()`).
-- [ ] All Phase 2 unit and fixer tests pass with 90%+ coverage.
+- [x] `fix_violation()` escapes all offending unescaped `$` characters (Patterns A, B, and C) to `\$` without leaving trailing unmatched delimiters.
+- [x] Inline code spans, fenced/indented code blocks, HTML/`<script>`/`<style>`, display math, legitimate inline LaTeX math, already-escaped `\$`, and line endings are preserved verbatim.
+- [x] Auto-fix is idempotent and converges with zero errors under both `FixStrategy.CONSERVATIVE` and `FixStrategy.AGGRESSIVE` in `FileFixer` (and previews accurately via `preview_fixes()`).
+- [x] All Phase 2 unit and fixer tests pass with 90%+ coverage.
 
 ### Explicitly Deferred
 
