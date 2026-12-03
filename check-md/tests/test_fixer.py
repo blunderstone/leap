@@ -25,8 +25,10 @@ from pathlib import Path
 import pytest
 
 from check_md.checker import MarkdownChecker
+from check_md.config import CheckMdConfig, RuleConfig
 from check_md.fixer import FileFixer
 from check_md.models import FileResult, Severity, Violation
+from check_md.rules import FixStrategy
 
 
 @dataclass
@@ -943,4 +945,97 @@ class TestRule3CascadeIntegration:
             assert lines[0] == "# Test"
         finally:
             temp_path.unlink()
+
+
+class TestFileFixerConfig:
+    """Tests for CheckMdConfig integration in FileFixer."""
+
+    def test_conservative_fix_and_preview_skip_disabled_rules(self, tmp_path: Path) -> None:
+        """Conservative fix_file() and preview_fixes() should ignore disabled rules."""
+        content = "# Title\n\n**Pseudo Heading**\n\nParagraph\n- Missing blank line\n"
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        config = CheckMdConfig(rules={"rule_2": RuleConfig(enabled=False)})
+        fixer = FileFixer(strategy=FixStrategy.CONSERVATIVE, config=config)
+
+        # Even if a FileResult contains a violation for the disabled rule,
+        # FileFixer must not preview or apply fixes for disabled rules.
+        synthetic_result = FileResult(
+            file_path=str(md_file),
+            total_lines=6,
+            violations=[
+                Violation(
+                    rule_id="ADR-002-R2",
+                    line_number=6,
+                    severity=Severity.ERROR,
+                    message="Missing blank line before unordered list",
+                    context="- Missing blank line",
+                    fix_hint="Add blank line before this element",
+                )
+            ],
+        )
+
+        previews = fixer.preview_fixes(md_file, synthetic_result)
+        assert previews == []
+
+        fixed_count = fixer.fix_file(md_file, synthetic_result, create_backup=False)
+        assert fixed_count == 0
+        assert md_file.read_text(encoding="utf-8") == content
+
+    def test_aggressive_multipass_respects_disabled_rule(self, tmp_path: Path) -> None:
+        """Aggressive multi-pass fixing should fix cascading enabled rules without
+        touching disabled-rule lines or raising RuntimeError.
+        """
+        content = (
+            "## Section\n"
+            "\n"
+            "Paragraph\n"
+            "- List without blank line\n"
+            "\n"
+            "#### Subsection\n"
+            "\n"
+            "##### Details\n"
+        )
+        expected = (
+            "## Section\n"
+            "\n"
+            "Paragraph\n"
+            "- List without blank line\n"
+            "\n"
+            "### Subsection\n"
+            "\n"
+            "#### Details\n"
+        )
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        config = CheckMdConfig(rules={"rule_2": RuleConfig(enabled=False)})
+        checker = MarkdownChecker(config=config)
+        fixer = FileFixer(strategy=FixStrategy.AGGRESSIVE, config=config)
+
+        result = checker.check_file(md_file)
+        assert [v.rule_id for v in result.violations] == ["ADR-002-R3"]
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+
+        assert fixed_count == 2
+        assert md_file.read_text(encoding="utf-8") == expected
+        result_after = checker.check_file(md_file)
+        assert result_after.violations == []
+
+    def test_fixer_config_none_preserves_default_rules(self, tmp_path: Path) -> None:
+        """FileFixer(config=None) should keep all 5 rules active."""
+        content = "Paragraph\n- Missing blank line\n"
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        checker = MarkdownChecker(config=None)
+        fixer = FileFixer(strategy=FixStrategy.CONSERVATIVE, config=None)
+
+        result = checker.check_file(md_file)
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+
+        assert fixed_count == 1
+        assert md_file.read_text(encoding="utf-8") == "Paragraph\n\n- Missing blank line\n"
 
