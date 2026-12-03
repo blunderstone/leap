@@ -116,9 +116,9 @@ This plan enhances the canonical `leap-dev` skill (`.skills/leap-dev/SKILL.md`) 
 
 ### Success Criteria
 
-- [ ] `kb/guide-skills.md` accurately documents the RED-GREEN-REFACTOR review and gating workflow in `leap-dev` and passes `check-md` with 0 violations.
-- [ ] Related LEAP guides are verified free of contradictions with the updated `leap-dev` skill.
-- [ ] `scripts/run-all-checks.sh` passes completely with 0 failures or violations.
+- [x] `kb/guide-skills.md` accurately documents the RED-GREEN-REFACTOR review and gating workflow in `leap-dev` and passes `check-md` with 0 violations.
+- [x] Related LEAP guides are verified free of contradictions with the updated `leap-dev` skill.
+- [x] `scripts/run-all-checks.sh` passes completely with 0 failures or violations.
 
 ### Explicitly Deferred
 
