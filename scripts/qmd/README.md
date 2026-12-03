@@ -88,5 +88,6 @@ run under Git for Windows (Git Bash / MSYS2):
 - `MSYS2_ARG_CONV_EXCL='*'` is scoped strictly to `qmd context add` and `schtasks` invocations so
   bare `/` URIs and Windows slash flags pass verbatim without disabling POSIX-to-Windows path
   conversion for filesystem paths.
-- Windows scheduled refresh invokes `qmd-refresh --quiet` via dynamically located Git `bash.exe -lc`
-  rather than PowerShell, avoiding Windows ShellExecute prompts on the extensionless bash script.
+- Windows scheduled refresh invokes `qmd-refresh --quiet` via dynamically located Git `bash.exe -l`
+  rather than PowerShell, avoiding Windows ShellExecute prompts on the extensionless bash script and
+  `schtasks` quote mangling on paths containing spaces.

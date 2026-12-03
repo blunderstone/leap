@@ -473,7 +473,7 @@ run_win_config() { # query_rc create_rc delete_rc [qmd-config args...]
   )
 }
 
-echo "Test 14a: install_schedule uses Git bash.exe -lc and MSYS2_ARG_CONV_EXCL=*"
+echo "Test 14a: install_schedule uses Git bash.exe -l and MSYS2_ARG_CONV_EXCL=*"
 set +e
 out_win_install=$(run_win_config 1 0 0)
 rc_win_install=$?
@@ -482,8 +482,8 @@ sch_log_install="$(cat "$SCHTASKS_LOG")"
 assert_exit_code "Windows install_schedule exits 0" 0 "$rc_win_install" "$out_win_install"
 assert_contains "schtasks /query receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/query /tn local.qmd.refresh.test"
 assert_contains "schtasks /create receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/create /tn local.qmd.refresh.test"
-assert_contains "schtasks /tr invokes Git bash.exe -lc" "$sch_log_install" '"C:\Program Files\Git\bin\bash.exe" -lc'
-assert_contains "schtasks /tr single-quotes spaced qmd-refresh path" "$sch_log_install" "'$r_win_script_dir/qmd-refresh' --quiet"
+assert_contains "schtasks /tr invokes Git bash.exe -l" "$sch_log_install" '"C:\Program Files\Git\bin\bash.exe" -l'
+assert_contains "schtasks /tr quotes spaced qmd-refresh path" "$sch_log_install" "\"$r_win_script_dir/qmd-refresh\" --quiet"
 assert_absent "schtasks /tr no longer uses powershell.exe" "$sch_log_install" "powershell.exe"
 assert_contains "reports Windows Task Scheduler installation" "$out_win_install" "daily refresh installed (06:00) in Windows Task Scheduler"
 

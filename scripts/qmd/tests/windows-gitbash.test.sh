@@ -40,7 +40,7 @@ esac
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 QMD_CONFIG_SRC="$HERE/../qmd-config"
 PRE_COMMIT_SRC="$HERE/../pre-commit-qmd"
-WORK="$(mktemp -d)"
+WORK="$(cygpath -u "$(cygpath -w "$(mktemp -d)")")"
 TEST_LABEL="local.qmd.refresh.ci.$$"
 
 cleanup() {
@@ -195,8 +195,8 @@ set -e
 assert_exit_code "schtasks /query finds registered task" 0 "$query_rc" "$query_out"
 task_to_run="$(printf '%s\n' "$query_out" | sed -n 's/^Task To Run:[[:space:]]*//p' | head -n 1 | tr -d '\r')"
 assert_contains "registered Task To Run invokes bash.exe" "$task_to_run" "bash.exe"
-assert_contains "registered Task To Run uses -lc flag" "$task_to_run" "-lc"
-assert_contains "registered Task To Run invokes qmd-refresh --quiet" "$task_to_run" "qmd-refresh' --quiet"
+assert_contains "registered Task To Run uses -l login flag" "$task_to_run" " -l "
+assert_contains "registered Task To Run invokes qmd-refresh --quiet" "$task_to_run" 'qmd-refresh" --quiet'
 assert_absent "registered Task To Run does not use powershell.exe" "$task_to_run" "powershell.exe"
 
 # Run the registered task via Task Scheduler and wait for the marker file

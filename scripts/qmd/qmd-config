@@ -451,14 +451,14 @@ PLIST
       echo "  ✓ daily refresh installed (06:00) in your crontab"
       ;;
     schtasks)
-      # Invoke qmd-refresh through Git Bash (bash.exe -lc) rather than PowerShell:
-      # qmd-refresh is an extensionless bash script, which PowerShell passes to
-      # Windows ShellExecute (triggering an invisible app picker). Scope
+      # Invoke qmd-refresh through Git Bash (bash.exe -l <script> --quiet) rather
+      # than PowerShell or bash -lc: PowerShell triggers ShellExecute on extensionless
+      # scripts, and schtasks.exe rewrites single quotes inside /tr into double quotes
+      # (breaking nested quotes in -lc for paths with spaces). Scope
       # MSYS2_ARG_CONV_EXCL='*' so Git Bash does not rewrite schtasks slash flags.
-      local win_bash escaped_refresh task_cmd sch_out sch_rc=0
+      local win_bash task_cmd sch_out sch_rc=0
       win_bash="$(resolve_windows_bash)"
-      escaped_refresh="$(printf '%s' "$REFRESH_SCRIPT" | sed "s/'/'\\\\''/g")"
-      task_cmd="\"${win_bash}\" -lc \"'${escaped_refresh}' --quiet\""
+      task_cmd="\"${win_bash}\" -l \"${REFRESH_SCRIPT}\" --quiet"
       set +e
       sch_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /create /tn "$SCHEDULE_LABEL" /tr "$task_cmd" /sc daily /st 06:00 /f 2>&1)"
       sch_rc=$?
