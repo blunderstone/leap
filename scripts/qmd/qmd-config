@@ -297,7 +297,10 @@ emit_context() { # uri text
       fi
     fi
 
-    qmd context add "$uri" "$text"
+    # Scope MSYS2_ARG_CONV_EXCL strictly to qmd context add so Git Bash / MSYS2
+    # passes literal "/" (and qmd:// URIs) verbatim without disabling POSIX-to-Windows
+    # path conversion for filesystem paths in qmd collection add or node.
+    MSYS2_ARG_CONV_EXCL='*' qmd context add "$uri" "$text"
   fi
 }
 
@@ -328,17 +331,47 @@ remove_collection() { # name
 #======================================================================
 # Scheduled-refresh helpers
 #
-# The scheduling mechanism differs by platform: macOS uses launchd, other Unix
-# systems use the user crontab. systemd timers are deliberately not supported,
-# since cron is available essentially everywhere Linux is and needs no unit
-# files. QMD_PLATFORM is overridable so tests can exercise both paths on one
-# machine.
+# The scheduling mechanism differs by platform: macOS uses launchd, Windows uses
+# Task Scheduler (schtasks via Git Bash), and other Unix systems use the user
+# crontab. systemd timers are deliberately not supported, since cron is available
+# essentially everywhere Linux is and needs no unit files. QMD_PLATFORM and
+# QMD_SCHEDULE_LABEL are overridable so tests can exercise every path safely.
 #======================================================================
 
-SCHEDULE_LABEL="local.qmd.refresh"
+SCHEDULE_LABEL="${QMD_SCHEDULE_LABEL:-local.qmd.refresh}"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/${SCHEDULE_LABEL}.plist"
 REFRESH_SCRIPT="$SCRIPT_DIR/qmd-refresh"
 QMD_PLATFORM="${QMD_PLATFORM:-$(uname -s)}"
+
+# Resolve the Windows path to Git Bash (bash.exe) dynamically from the active
+# MSYS2/Git Bash environment so Task Scheduler invokes qmd-refresh via bash.exe -lc
+# regardless of where Git for Windows is installed.
+resolve_windows_bash() {
+  local bash_bin
+  bash_bin="$(command -v bash 2>/dev/null || printf '%s' "${BASH:-bash}")"
+  if command -v cygpath &>/dev/null; then
+    # Prefer Git for Windows' top-level launcher (<GitRoot>\bin\bash.exe) when present.
+    local win_root
+    win_root="$(cygpath -w / 2>/dev/null || true)"
+    win_root="${win_root%\\}"
+    if [ -n "$win_root" ]; then
+      local posix_git_bash
+      posix_git_bash="$(cygpath -u "${win_root}\\bin\\bash.exe" 2>/dev/null || true)"
+      if [ -n "$posix_git_bash" ] && [ -f "$posix_git_bash" ]; then
+        printf '%s\\bin\\bash.exe' "$win_root"
+        return 0
+      fi
+    fi
+    local win_bash
+    win_bash="$(cygpath -w "$bash_bin" 2>/dev/null || printf '%s' "$bash_bin")"
+    case "$win_bash" in
+      *.exe|*.EXE) printf '%s' "$win_bash" ;;
+      *) printf '%s.exe' "$win_bash" ;;
+    esac
+    return 0
+  fi
+  printf '%s' "$bash_bin"
+}
 
 schedule_mechanism() {
   case "$QMD_PLATFORM" in
@@ -353,7 +386,7 @@ schedule_installed() {
   case "$(schedule_mechanism)" in
     launchd) [ -f "$LAUNCH_AGENT" ] ;;
     cron) crontab -l 2>/dev/null | grep -q 'qmd-refresh' ;;
-    schtasks) schtasks /query /tn "$SCHEDULE_LABEL" &>/dev/null ;;
+    schtasks) MSYS2_ARG_CONV_EXCL='*' schtasks /query /tn "$SCHEDULE_LABEL" &>/dev/null ;;
     *) return 1 ;;
   esac
 }
@@ -418,14 +451,22 @@ PLIST
       echo "  ✓ daily refresh installed (06:00) in your crontab"
       ;;
     schtasks)
-      local win_refresh_script="$REFRESH_SCRIPT"
-      if command -v cygpath &>/dev/null; then
-        win_refresh_script="$(cygpath -w "$REFRESH_SCRIPT")"
-      fi
-      if schtasks /create /tn "$SCHEDULE_LABEL" /tr "powershell.exe -WindowStyle Hidden -Command \"& { & '${win_refresh_script}' --quiet }\"" /sc daily /st 06:00 /f &>/dev/null; then
+      # Invoke qmd-refresh through Git Bash (bash.exe -l <script> --quiet) rather
+      # than PowerShell or bash -lc: PowerShell triggers ShellExecute on extensionless
+      # scripts, and schtasks.exe rewrites single quotes inside /tr into double quotes
+      # (breaking nested quotes in -lc for paths with spaces). Scope
+      # MSYS2_ARG_CONV_EXCL='*' so Git Bash does not rewrite schtasks slash flags.
+      local win_bash task_cmd sch_out sch_rc=0
+      win_bash="$(resolve_windows_bash)"
+      task_cmd="\"${win_bash}\" -l \"${REFRESH_SCRIPT}\" --quiet"
+      set +e
+      sch_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /create /tn "$SCHEDULE_LABEL" /tr "$task_cmd" /sc daily /st 06:00 /f 2>&1)"
+      sch_rc=$?
+      set -e
+      if [ "$sch_rc" -eq 0 ]; then
         echo "  ✓ daily refresh installed (06:00) in Windows Task Scheduler"
       else
-        echo "  Warning: failed to install Windows scheduled task" >&2
+        echo "  Warning: failed to install Windows scheduled task${sch_out:+: $sch_out}" >&2
       fi
       ;;
   esac
@@ -439,15 +480,74 @@ remove_schedule() {
       echo "  ✓ daily refresh removed"
       ;;
     cron)
-      crontab -l 2>/dev/null | grep -v 'qmd-refresh' | crontab -
+      # Guard against empty crontab or removing the only entry, where grep -v exits 1 under pipefail.
+      ((crontab -l 2>/dev/null || true) | grep -v 'qmd-refresh' || true) | crontab -
       echo "  ✓ daily refresh removed from your crontab"
       ;;
     schtasks)
-      if schtasks /delete /tn "$SCHEDULE_LABEL" /f &>/dev/null; then
+      local sch_out sch_rc=0
+      set +e
+      sch_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /delete /tn "$SCHEDULE_LABEL" /f 2>&1)"
+      sch_rc=$?
+      set -e
+      if [ "$sch_rc" -eq 0 ]; then
         echo "  ✓ daily refresh removed from Windows Task Scheduler"
+      else
+        echo "  Warning: failed to remove Windows scheduled task${sch_out:+: $sch_out}" >&2
       fi
       ;;
   esac
+}
+
+#======================================================================
+# Git hooks directory helper
+#======================================================================
+
+# Resolve the Git hooks directory and corresponding Git top-level directory for
+# $REPO_ROOT across standard repos, submodule checkouts, linked worktrees, and
+# monorepo subdirectories. Sets HOOKS_DIR, HOOKS_REPO_ROOT, and HOOKS_IS_SUBMODULE.
+resolve_git_hooks_location() {
+  HOOKS_DIR=""
+  HOOKS_REPO_ROOT="$REPO_ROOT"
+  HOOKS_IS_SUBMODULE=false
+
+  local target_dir="$REPO_ROOT"
+
+  # Preserve submodule redirect behavior when REPO_ROOT itself is a submodule
+  # checkout (its .git file points into a parent repo's .git/modules/ rather
+  # than a linked worktree's .git/worktrees/).
+  if [ -f "$REPO_ROOT/.git" ] && ! grep -Eq '[/\\]worktrees[/\\]' "$REPO_ROOT/.git" 2>/dev/null; then
+    local parent_dir parent_top
+    parent_dir="$(cd "$REPO_ROOT/.." && pwd)"
+    parent_top="$(git -C "$parent_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [ -n "$parent_top" ]; then
+      target_dir="$parent_dir"
+      HOOKS_IS_SUBMODULE=true
+    fi
+  fi
+
+  local git_top git_hooks
+  git_top="$(git -C "$target_dir" rev-parse --show-toplevel 2>/dev/null || true)"
+  git_hooks="$(git -C "$target_dir" rev-parse --git-path hooks 2>/dev/null || true)"
+  if [ -z "$git_top" ] || [ -z "$git_hooks" ]; then
+    HOOKS_IS_SUBMODULE=false
+    return 0
+  fi
+
+  # git rev-parse --git-path hooks returns a path relative to target_dir for
+  # standard repos and subdirectories (e.g. .git/hooks, ../../.git/hooks), or
+  # an absolute path for linked worktrees and separate git dirs.
+  case "$git_hooks" in
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+    *) git_hooks="$target_dir/$git_hooks" ;;
+  esac
+
+  if [ -d "$git_hooks" ]; then
+    HOOKS_DIR="$(cd "$git_hooks" && pwd)"
+    HOOKS_REPO_ROOT="$(cd "$git_top" && pwd)"
+  else
+    HOOKS_IS_SUBMODULE=false
+  fi
 }
 
 #======================================================================
@@ -466,18 +566,18 @@ if [ "$UNINSTALL" = true ]; then
     
     # 2. Remove scheduled refresh job
     echo "Removing scheduled refresh job..."
-    remove_schedule
+    if schedule_installed; then
+      remove_schedule
+    else
+      echo "  - none installed (nothing to remove)"
+    fi
     
     # 3. Clean up git pre-commit hook
     echo "Removing pre-commit hook..."
+    resolve_git_hooks_location
     HOOK_FILE=""
-    if [ -f "$REPO_ROOT/.git" ]; then
-      PARENT_DIR="$(cd "$REPO_ROOT/.." && pwd)"
-      if [ -f "$PARENT_DIR/.git/hooks/pre-commit" ]; then
-        HOOK_FILE="$PARENT_DIR/.git/hooks/pre-commit"
-      fi
-    elif [ -f "$REPO_ROOT/.git/hooks/pre-commit" ]; then
-      HOOK_FILE="$REPO_ROOT/.git/hooks/pre-commit"
+    if [ -n "$HOOKS_DIR" ] && [ -f "$HOOKS_DIR/pre-commit" ]; then
+      HOOK_FILE="$HOOKS_DIR/pre-commit"
     fi
     if [ -n "$HOOK_FILE" ] && [ -f "$HOOK_FILE" ]; then
       line_count=$(wc -l < "$HOOK_FILE" | xargs)
@@ -748,19 +848,10 @@ echo ""
 #======================================================================
 
 echo "Wiring pre-commit hook..."
-# Resolve real hooks directory
-HOOKS_DIR=""
-HOOKS_REPO_ROOT="$REPO_ROOT"
-if [ -d "$REPO_ROOT/.git/hooks" ]; then
-  HOOKS_DIR="$REPO_ROOT/.git/hooks"
-elif [ -f "$REPO_ROOT/.git" ]; then
-  # Submodule file detected. Redirect hook installation to the parent repository.
-  PARENT_DIR="$(cd "$REPO_ROOT/.." && pwd)"
-  if [ -d "$PARENT_DIR/.git/hooks" ]; then
-    HOOKS_DIR="$PARENT_DIR/.git/hooks"
-    HOOKS_REPO_ROOT="$PARENT_DIR"
-    echo "  - Detected submodule layout. Wiring pre-commit hook to parent repository."
-  fi
+# Resolve real hooks directory across standard repos, submodules, worktrees, and subdirectories
+resolve_git_hooks_location
+if [ "$HOOKS_IS_SUBMODULE" = true ]; then
+  echo "  - Detected submodule layout. Wiring pre-commit hook to parent repository."
 fi
 
 if [ -z "$HOOKS_DIR" ]; then
@@ -773,13 +864,22 @@ else
     if [ -f "$HOOKS_REPO_ROOT/scripts/qmd/pre-commit-qmd" ]; then
       QMD_HOOK_PATH="scripts/qmd/pre-commit-qmd"
     else
-      # Search for any candidate under leap*
-      for candidate in "$HOOKS_REPO_ROOT"/*leap*/scripts/qmd/pre-commit-qmd "$HOOKS_REPO_ROOT"/*/*leap*/scripts/qmd/pre-commit-qmd; do
-        if [ -f "$candidate" ]; then
-          QMD_HOOK_PATH="${candidate#$HOOKS_REPO_ROOT/}"
-          break
-        fi
-      done
+      # If this script's companion pre-commit-qmd lives inside HOOKS_REPO_ROOT
+      # (including monorepo subdirectories at arbitrary nesting depth), use its
+      # exact path relative to HOOKS_REPO_ROOT.
+      script_dir_real="$(cd "$SCRIPT_DIR" && pwd -P)"
+      hooks_root_real="$(cd "$HOOKS_REPO_ROOT" && pwd -P)"
+      if [ -f "$script_dir_real/pre-commit-qmd" ] && [ "${script_dir_real#"$hooks_root_real"/}" != "$script_dir_real" ]; then
+        QMD_HOOK_PATH="${script_dir_real#"$hooks_root_real"/}/pre-commit-qmd"
+      else
+        # Fallback: search for any candidate under leap*
+        for candidate in "$HOOKS_REPO_ROOT"/*leap*/scripts/qmd/pre-commit-qmd "$HOOKS_REPO_ROOT"/*/*leap*/scripts/qmd/pre-commit-qmd; do
+          if [ -f "$candidate" ]; then
+            QMD_HOOK_PATH="${candidate#$HOOKS_REPO_ROOT/}"
+            break
+          fi
+        done
+      fi
     fi
   fi
 

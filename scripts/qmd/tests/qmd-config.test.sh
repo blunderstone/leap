@@ -242,7 +242,7 @@ assert_contains "source is remote" "$out" "PREFIX_SOURCE=remote"
 echo "Test 10: wrapper runs shared canonical script against the outer repo"
 r=$(make_shared_repo myservice "https://github.com/example-org/myservice.git")
 out=$("$r/utils/qmd/qmd-config" --dry-run)
-rp="$(cd "$r" && pwd -P)"
+rp="$(git -C "$r" rev-parse --show-toplevel)"
 assert_contains "wrapper yields outer repo prefix" "$out" "PREFIX=myservice"
 assert_contains "source is remote (not submodule)" "$out" "PREFIX_SOURCE=remote"
 assert_absent  "prefix is NOT the leap submodule" "$out" "PREFIX=leap"
@@ -355,6 +355,291 @@ out_ctx=$("$r_ctx/utils/qmd/qmd-config" --no-schedule 2>&1); rc_ctx=$?
 set -e
 assert_contains "zero exit on missing context target" "rc=$rc_ctx" "rc=0"
 assert_contains "warning message printed" "$out_ctx" "Warning: target collection"
+
+# ---- Test 13: MSYS2_ARG_CONV_EXCL scoping (REQ-1) --------------------------
+
+echo "Test 13: MSYS2_ARG_CONV_EXCL scoped strictly to qmd context add"
+MSYS_SPY_LOG="$WORK/msys-spy.log"
+MOCK_MSYS_BIN="$WORK/mock-msys-bin"
+mkdir -p "$MOCK_MSYS_BIN"
+
+cat > "$MOCK_MSYS_BIN/qmd" <<MOCK_EOF
+#!/usr/bin/env bash
+cmd="\${1:-}"
+sub="\${2:-}"
+printf 'CMD=%s SUB=%s ARG3=%s MSYS2_ARG_CONV_EXCL=%s\n' \
+  "\$cmd" "\$sub" "\${3:-}" "\${MSYS2_ARG_CONV_EXCL:-<unset>}" >> "$MSYS_SPY_LOG"
+exit 0
+MOCK_EOF
+chmod +x "$MOCK_MSYS_BIN/qmd"
+
+r_msys=$(make_repo msys-scope-repo "https://github.com/example-org/msys-scope.git")
+r_msys_real="$(git -C "$r_msys" rev-parse --show-toplevel)"
+set +e
+out_msys=$(
+  unset MSYS2_ARG_CONV_EXCL
+  PATH="$MOCK_MSYS_BIN:$OLD_PATH" "$r_msys/utils/qmd/qmd-config" --no-schedule 2>&1
+)
+rc_msys=$?
+set -e
+msys_log="$(cat "$MSYS_SPY_LOG")"
+assert_exit_code "qmd-config exits 0 with spy qmd" 0 "$rc_msys" "$out_msys"
+assert_contains "root context add sets MSYS2_ARG_CONV_EXCL=*" "$msys_log" "CMD=context SUB=add ARG3=/ MSYS2_ARG_CONV_EXCL=*"
+assert_contains "collection context add sets MSYS2_ARG_CONV_EXCL=*" "$msys_log" "CMD=context SUB=add ARG3=qmd://msys-scope-adrs MSYS2_ARG_CONV_EXCL=*"
+assert_contains "collection add leaves MSYS2_ARG_CONV_EXCL unset" "$msys_log" "CMD=collection SUB=add ARG3=$r_msys_real MSYS2_ARG_CONV_EXCL=<unset>"
+assert_absent "collection add never receives MSYS2_ARG_CONV_EXCL=*" "$msys_log" "CMD=collection SUB=add ARG3=$r_msys_real MSYS2_ARG_CONV_EXCL=*"
+
+# ---- Test 14: Windows schtasks scheduling (REQ-3) --------------------------
+
+echo "Test 14: Windows schtasks invocation via Git bash.exe and MSYS2 guard"
+MOCK_WIN_BIN="$WORK/mock-win-bin"
+SCHTASKS_LOG="$WORK/schtasks.log"
+FAKE_GIT_ROOT="$WORK/fake-git"
+mkdir -p "$MOCK_WIN_BIN" "$FAKE_GIT_ROOT/bin"
+: > "$FAKE_GIT_ROOT/bin/bash.exe"
+chmod +x "$FAKE_GIT_ROOT/bin/bash.exe"
+
+cp "$MOCK_QMD" "$MOCK_WIN_BIN/qmd"
+chmod +x "$MOCK_WIN_BIN/qmd"
+
+cat > "$MOCK_WIN_BIN/cygpath" <<'MOCK_EOF'
+#!/usr/bin/env bash
+mode="${1:-}"
+target="${2:-}"
+if [ "$mode" = "-w" ] && [ "$target" = "/" ]; then
+  printf '%s\n' 'C:\Program Files\Git'
+elif [ "$mode" = "-u" ] && [ "$target" = 'C:\Program Files\Git\bin\bash.exe' ]; then
+  printf '%s\n' "${MOCK_FAKE_GIT_ROOT}/bin/bash.exe"
+elif [ "$mode" = "-w" ]; then
+  printf '%s\n' 'C:\Program Files\Git\usr\bin\bash.exe'
+else
+  printf '%s\n' "$target"
+fi
+MOCK_EOF
+chmod +x "$MOCK_WIN_BIN/cygpath"
+
+cat > "$MOCK_WIN_BIN/schtasks" <<'MOCK_EOF'
+#!/usr/bin/env bash
+printf 'MSYS2_ARG_CONV_EXCL=%s ARGS=%s\n' "${MSYS2_ARG_CONV_EXCL:-<unset>}" "$*" >> "$MOCK_SCHTASKS_LOG"
+sub="${1:-}"
+case "$sub" in
+  /query)
+    exit "${MOCK_SCHTASKS_QUERY_RC:-1}"
+    ;;
+  /create)
+    if [ "${MOCK_SCHTASKS_CREATE_RC:-0}" -ne 0 ]; then
+      echo "ERROR: Access is denied." >&2
+    fi
+    exit "${MOCK_SCHTASKS_CREATE_RC:-0}"
+    ;;
+  /delete)
+    if [ "${MOCK_SCHTASKS_DELETE_RC:-0}" -ne 0 ]; then
+      echo "ERROR: The specified task name does not exist." >&2
+    fi
+    exit "${MOCK_SCHTASKS_DELETE_RC:-0}"
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+MOCK_EOF
+chmod +x "$MOCK_WIN_BIN/schtasks"
+
+# Repo path with spaces to verify quoting in /tr command
+r_win="$WORK/win repo with spaces"
+mkdir -p "$r_win/kb/adr" "$r_win/utils/qmd"
+git -C "$r_win" init -q
+git -C "$r_win" remote add origin "https://github.com/example-org/win-app.git"
+: > "$r_win/kb/adr/adr-001__x.md"
+cp "$SCRIPT" "$r_win/utils/qmd/qmd-config"
+chmod +x "$r_win/utils/qmd/qmd-config"
+r_win_script_dir="$(cd "$r_win/utils/qmd" && pwd)"
+
+run_win_config() { # query_rc create_rc delete_rc [qmd-config args...]
+  local q_rc="$1" c_rc="$2" d_rc="$3"
+  shift 3
+  : > "$SCHTASKS_LOG"
+  (
+    unset MSYS2_ARG_CONV_EXCL
+    PATH="$MOCK_WIN_BIN:$OLD_PATH" \
+    MOCK_FAKE_GIT_ROOT="$FAKE_GIT_ROOT" \
+    MOCK_SCHTASKS_LOG="$SCHTASKS_LOG" \
+    QMD_PLATFORM="MINGW64_NT-10.0" \
+    QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+    MOCK_SCHTASKS_QUERY_RC="$q_rc" \
+    MOCK_SCHTASKS_CREATE_RC="$c_rc" \
+    MOCK_SCHTASKS_DELETE_RC="$d_rc" \
+    "$r_win/utils/qmd/qmd-config" "$@" 2>&1
+  )
+}
+
+echo "Test 14a: install_schedule uses Git bash.exe -l and MSYS2_ARG_CONV_EXCL=*"
+set +e
+out_win_install=$(run_win_config 1 0 0)
+rc_win_install=$?
+set -e
+sch_log_install="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "Windows install_schedule exits 0" 0 "$rc_win_install" "$out_win_install"
+assert_contains "schtasks /query receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/query /tn local.qmd.refresh.test"
+assert_contains "schtasks /create receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/create /tn local.qmd.refresh.test"
+assert_contains "schtasks /tr invokes Git bash.exe -l" "$sch_log_install" '"C:\Program Files\Git\bin\bash.exe" -l'
+assert_contains "schtasks /tr quotes spaced qmd-refresh path" "$sch_log_install" "\"$r_win_script_dir/qmd-refresh\" --quiet"
+assert_absent "schtasks /tr no longer uses powershell.exe" "$sch_log_install" "powershell.exe"
+assert_contains "reports Windows Task Scheduler installation" "$out_win_install" "daily refresh installed (06:00) in Windows Task Scheduler"
+
+echo "Test 14b: --remove-schedule guards schtasks /delete with MSYS2_ARG_CONV_EXCL=*"
+set +e
+out_win_remove=$(run_win_config 0 0 0 --remove-schedule)
+rc_win_remove=$?
+set -e
+sch_log_remove="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "Windows --remove-schedule exits 0" 0 "$rc_win_remove" "$out_win_remove"
+assert_contains "schtasks /delete receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_remove" "MSYS2_ARG_CONV_EXCL=* ARGS=/delete /tn local.qmd.refresh.test /f"
+assert_contains "reports Windows Task Scheduler removal" "$out_win_remove" "daily refresh removed from Windows Task Scheduler"
+
+echo "Test 14c: schtasks failure surfaces stderr warning on install and remove"
+set +e
+out_win_fail_install=$(run_win_config 1 1 0)
+rc_win_fail_install=$?
+set -e
+assert_exit_code "install_schedule failure does not abort qmd-config" 0 "$rc_win_fail_install" "$out_win_fail_install"
+assert_contains "install_schedule warns on schtasks failure" "$out_win_fail_install" "Warning: failed to install Windows scheduled task"
+assert_contains "install_schedule includes schtasks error detail" "$out_win_fail_install" "Access is denied"
+
+set +e
+out_win_fail_remove=$(run_win_config 0 0 1 --remove-schedule)
+rc_win_fail_remove=$?
+set -e
+assert_exit_code "remove_schedule failure does not abort qmd-config" 0 "$rc_win_fail_remove" "$out_win_fail_remove"
+assert_contains "remove_schedule warns on schtasks failure" "$out_win_fail_remove" "Warning: failed to remove Windows scheduled task"
+
+echo "Test 14d: Windows --dry-run reports schtasks mechanism and guards /query"
+out_win_dry=$(run_win_config 1 0 0 --dry-run)
+sch_log_dry="$(cat "$SCHTASKS_LOG")"
+assert_contains "Windows dry-run resolves to schtasks" "$out_win_dry" "SCHEDULE mechanism=schtasks action=install"
+assert_contains "Windows dry-run /query uses MSYS2_ARG_CONV_EXCL=*" "$sch_log_dry" "MSYS2_ARG_CONV_EXCL=* ARGS=/query /tn local.qmd.refresh.test"
+
+# ---- Test 15: Repository layout hook wiring & --uninstall (REQ-4) -----------
+
+echo "Test 15: Git hook wiring and --uninstall across repository layouts"
+PRE_COMMIT_SRC="$HERE/../pre-commit-qmd"
+
+# seed_qmd_layout <proj_dir> <qmd_rel_dir>
+seed_qmd_layout() {
+  local proj_dir="$1" qmd_rel="$2"
+  mkdir -p "$proj_dir/kb/adr" "$proj_dir/$qmd_rel"
+  : > "$proj_dir/kb/adr/adr-001__x.md"
+  cp "$SCRIPT" "$proj_dir/$qmd_rel/qmd-config"
+  cp "$PRE_COMMIT_SRC" "$proj_dir/$qmd_rel/pre-commit-qmd"
+  chmod +x "$proj_dir/$qmd_rel/qmd-config" "$proj_dir/$qmd_rel/pre-commit-qmd"
+}
+
+echo "Test 15a: monorepo subdirectory layout (<outer>/apps/balldata/leap)"
+r_mono="$WORK/monorepo"
+r_mono_proj="$r_mono/apps/balldata"
+seed_qmd_layout "$r_mono_proj" "leap/scripts/qmd"
+git -C "$r_mono" init -q
+git -C "$r_mono" remote add origin "https://github.com/example-org/monorepo.git"
+
+set +e
+out_mono=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_mono_proj/leap/scripts/qmd/qmd-config" --repo-root "$r_mono_proj" --no-schedule 2>&1)
+rc_mono=$?
+set -e
+assert_exit_code "monorepo subdir install exits 0" 0 "$rc_mono" "$out_mono"
+assert_exists "monorepo top-level pre-commit hook created" "$r_mono/.git/hooks/pre-commit"
+assert_contains "monorepo hook invokes nested pre-commit-qmd path" "$(cat "$r_mono/.git/hooks/pre-commit" 2>/dev/null || true)" '$(git rev-parse --show-toplevel)/apps/balldata/leap/scripts/qmd/pre-commit-qmd'
+assert_absent "monorepo install does not warn about missing .git/hooks" "$out_mono" "Could not locate a valid .git/hooks"
+
+set +e
+out_mono_un=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_mono_proj/leap/scripts/qmd/qmd-config" --repo-root "$r_mono_proj" --uninstall 2>&1)
+rc_mono_un=$?
+set -e
+assert_exit_code "monorepo subdir --uninstall exits 0" 0 "$rc_mono_un" "$out_mono_un"
+assert_absent "monorepo top-level pre-commit hook removed on --uninstall" "$r_mono/.git/hooks/pre-commit"
+
+echo "Test 15b: standard repository layout install and --uninstall"
+r_std="$WORK/std-hook-repo"
+seed_qmd_layout "$r_std" "scripts/qmd"
+git -C "$r_std" init -q
+git -C "$r_std" remote add origin "https://github.com/example-org/std-hook.git"
+
+set +e
+out_std=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_std/scripts/qmd/qmd-config" --no-schedule 2>&1)
+rc_std=$?
+set -e
+assert_exit_code "standard repo install exits 0" 0 "$rc_std" "$out_std"
+assert_exists "standard repo pre-commit hook created" "$r_std/.git/hooks/pre-commit"
+assert_contains "standard repo hook invokes scripts/qmd/pre-commit-qmd" "$(cat "$r_std/.git/hooks/pre-commit" 2>/dev/null || true)" 'scripts/qmd/pre-commit-qmd'
+
+set +e
+out_std_un=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_std/scripts/qmd/qmd-config" --uninstall 2>&1)
+rc_std_un=$?
+set -e
+assert_exit_code "standard repo --uninstall exits 0" 0 "$rc_std_un" "$out_std_un"
+assert_absent "standard repo pre-commit hook removed on --uninstall" "$r_std/.git/hooks/pre-commit"
+
+echo "Test 15c: submodule checkout layout redirects hook to parent repository"
+r_parent="$WORK/submod-parent"
+r_sub="$r_parent/child-sub"
+mkdir -p "$r_parent"
+git -C "$r_parent" init -q
+git -C "$r_parent" remote add origin "https://github.com/example-org/parent-repo.git"
+mkdir -p "$r_parent/.git/modules"
+git init -q --separate-git-dir "$r_parent/.git/modules/child-sub" "$r_sub"
+seed_qmd_layout "$r_sub" "leap/scripts/qmd"
+
+set +e
+out_sub=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_sub/leap/scripts/qmd/qmd-config" --repo-root "$r_sub" --no-schedule 2>&1)
+rc_sub=$?
+set -e
+assert_exit_code "submodule install exits 0" 0 "$rc_sub" "$out_sub"
+assert_exists "parent repo pre-commit hook created for submodule" "$r_parent/.git/hooks/pre-commit"
+assert_contains "parent hook invokes child-sub/leap/scripts/qmd/pre-commit-qmd" "$(cat "$r_parent/.git/hooks/pre-commit" 2>/dev/null || true)" 'child-sub/leap/scripts/qmd/pre-commit-qmd'
+
+set +e
+out_sub_un=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_sub/leap/scripts/qmd/qmd-config" --repo-root "$r_sub" --uninstall 2>&1)
+rc_sub_un=$?
+set -e
+assert_exit_code "submodule --uninstall exits 0" 0 "$rc_sub_un" "$out_sub_un"
+assert_absent "parent repo pre-commit hook removed on submodule --uninstall" "$r_parent/.git/hooks/pre-commit"
+
+echo "Test 15d: git worktree layout installs and uninstalls hook cleanly"
+r_wt_main="$WORK/wt-main"
+r_wt_linked="$WORK/wt-linked"
+seed_qmd_layout "$r_wt_main" "leap/scripts/qmd"
+git -C "$r_wt_main" init -q
+git -C "$r_wt_main" config user.name "Test User"
+git -C "$r_wt_main" config user.email "test@example.com"
+git -C "$r_wt_main" remote add origin "https://github.com/example-org/wt-app.git"
+git -C "$r_wt_main" add .
+git -C "$r_wt_main" commit -q -m "init"
+git -C "$r_wt_main" worktree add -q "$r_wt_linked" -b wt-branch
+
+set +e
+out_wt=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_wt_linked/leap/scripts/qmd/qmd-config" --repo-root "$r_wt_linked" --no-schedule 2>&1)
+rc_wt=$?
+set -e
+assert_exit_code "worktree install exits 0" 0 "$rc_wt" "$out_wt"
+assert_exists "worktree shared pre-commit hook created" "$r_wt_main/.git/hooks/pre-commit"
+assert_contains "worktree hook invokes leap/scripts/qmd/pre-commit-qmd" "$(cat "$r_wt_main/.git/hooks/pre-commit" 2>/dev/null || true)" 'leap/scripts/qmd/pre-commit-qmd'
+
+set +e
+out_wt_un=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_wt_linked/leap/scripts/qmd/qmd-config" --repo-root "$r_wt_linked" --uninstall 2>&1)
+rc_wt_un=$?
+set -e
+assert_exit_code "worktree --uninstall exits 0" 0 "$rc_wt_un" "$out_wt_un"
+assert_absent "worktree shared pre-commit hook removed on --uninstall" "$r_wt_main/.git/hooks/pre-commit"
+
+echo "Test 15e: non-git directory skips hook wiring with graceful warning"
+r_nongit="$WORK/plain-nongit-dir"
+seed_qmd_layout "$r_nongit" "leap/scripts/qmd"
+
+set +e
+out_nongit=$(PATH="$MOCK_BIN:$OLD_PATH" "$r_nongit/leap/scripts/qmd/qmd-config" --repo-root "$r_nongit" --no-schedule 2>&1)
+rc_nongit=$?
+set -e
+assert_exit_code "non-git directory exits 0" 0 "$rc_nongit" "$out_nongit"
+assert_contains "non-git directory prints graceful warning" "$out_nongit" "Could not locate a valid .git/hooks directory"
 
 export PATH="$OLD_PATH"
 

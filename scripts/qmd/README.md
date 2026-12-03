@@ -22,7 +22,9 @@ itself.
 | `qmd-refresh` | Brings the index and embeddings up to date. Incremental, and safe to run on a schedule. |
 | `qmd-config.wrapper` | Template installed into a consuming repo as `utils/qmd/qmd-config`. |
 | `pre-commit-qmd.wrapper` | Template installed into a consuming repo as `.githooks/pre-commit-qmd`. |
-| `tests/qmd-config.test.sh` | Behavioral verification. Needs no qmd install and has no side effects. |
+| `tests/qmd-config.test.sh` | Behavioral verification for `qmd-config` (collection prefixes, wrappers, collisions, scheduling, and repository layouts). Needs no qmd install and has no side effects. |
+| `tests/pre-commit-qmd.test.sh` | Behavioral verification for `pre-commit-qmd` (portable GNU/BSD `mktemp`, index refresh, failure logging, and non-silent warnings). |
+| `tests/windows-gitbash.test.sh` | Live Windows Git Bash (MSYS2) integration verification (real `node.exe` argument conversion, GNU `mktemp`, and end-to-end `schtasks.exe` execution). Skips cleanly on non-Windows hosts. |
 
 ## The project prefix
 
@@ -67,14 +69,25 @@ submodule content.
 ## Tests
 
 ```bash
-bash scripts/qmd/tests/qmd-config.test.sh   # expects PASS=N FAIL=0
+bash scripts/qmd/tests/qmd-config.test.sh       # expects PASS=N FAIL=0
+bash scripts/qmd/tests/pre-commit-qmd.test.sh   # expects PASS=N FAIL=0
+bash scripts/qmd/tests/windows-gitbash.test.sh  # runs on Windows Git Bash; skips on macOS/Linux
 ```
 
-The suite builds throwaway git repositories with synthetic remotes and `kb/` layouts, runs
-`qmd-config --dry-run` against each, and asserts the emitted plan. One fixture reproduces the
-shared-submodule topology using a nested git repository, so wrapper resolution is exercised for
-real. `QMD_PLATFORM` is overridable, so both scheduling backends are covered on one machine.
+The suites build throwaway git repositories with synthetic remotes and `kb/` layouts to exercise
+`qmd-config`, `pre-commit-qmd`, wrappers, and repository layouts (standard repos, submodules,
+worktrees, and monorepo subdirectories). `QMD_PLATFORM` and `QMD_SCHEDULE_LABEL` are overridable,
+so `launchd` (macOS), `cron` (Linux/BSD), and `schtasks` (Windows) paths are covered safely on
+every machine.
 
 ## Portability
 
-The scripts target bash 3.2 (the default on macOS) and avoid bash 4+ features.
+The scripts target bash 3.2 (the default on macOS) and avoid bash 4+ features. On Windows, they
+run under Git for Windows (Git Bash / MSYS2):
+
+- `MSYS2_ARG_CONV_EXCL='*'` is scoped strictly to `qmd context add` and `schtasks` invocations so
+  bare `/` URIs and Windows slash flags pass verbatim without disabling POSIX-to-Windows path
+  conversion for filesystem paths.
+- Windows scheduled refresh invokes `qmd-refresh --quiet` via dynamically located Git `bash.exe -l`
+  rather than PowerShell, avoiding Windows ShellExecute prompts on the extensionless bash script and
+  `schtasks` quote mangling on paths containing spaces.
