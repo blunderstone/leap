@@ -51,19 +51,24 @@ make_staged_repo() {
   printf '%s' "$repo"
 }
 
+# make_mock_qmd <bin_dir> <marker_file>
+make_mock_qmd() {
+  local bin_dir="$1" marker="$2"
+  mkdir -p "$bin_dir"
+  cat > "$bin_dir/qmd" <<MOCK_EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" > "$marker"
+exit 0
+MOCK_EOF
+  chmod +x "$bin_dir/qmd"
+}
+
 # ---- Test 1: staged .md runs qmd update and cleans up temp log -------------
 
 echo "Test 1: staged .md file invokes qmd update and removes temp log on success"
 MOCK_OK_BIN="$WORK/mock-ok-bin"
-mkdir -p "$MOCK_OK_BIN"
 MARKER_OK="$WORK/qmd-ok.marker"
-cat > "$MOCK_OK_BIN/qmd" <<MOCK_EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" > "$MARKER_OK"
-echo "updated ok"
-exit 0
-MOCK_EOF
-chmod +x "$MOCK_OK_BIN/qmd"
+make_mock_qmd "$MOCK_OK_BIN" "$MARKER_OK"
 
 TMP_OK="$WORK/tmp-ok"
 mkdir -p "$TMP_OK"
@@ -85,16 +90,9 @@ assert_equals "temp log cleaned up on success" "" "$leftover_ok"
 
 echo "Test 2: mktemp call satisfies GNU mktemp (requires XXXXXX, no bare -t)"
 MOCK_GNU_BIN="$WORK/mock-gnu-bin"
-mkdir -p "$MOCK_GNU_BIN"
 MARKER_GNU="$WORK/qmd-gnu.marker"
 MKTEMP_ARGS_LOG="$WORK/mktemp-args.log"
-
-cat > "$MOCK_GNU_BIN/qmd" <<MOCK_EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" > "$MARKER_GNU"
-exit 0
-MOCK_EOF
-chmod +x "$MOCK_GNU_BIN/qmd"
+make_mock_qmd "$MOCK_GNU_BIN" "$MARKER_GNU"
 
 # Enforce GNU mktemp semantics on all platforms (including macOS BSD mktemp):
 # GNU mktemp rejects 'mktemp -t prefix' when no template contains XXXXXX.
@@ -145,9 +143,9 @@ TMP_FAIL="$WORK/tmp-fail"
 mkdir -p "$TMP_FAIL"
 r3="$(make_staged_repo repo-fail "guide.md")"
 
-set +e
 out3_err="$WORK/test3.stderr"
-out3_std=$(cd "$r3" && TMPDIR="$TMP_FAIL" PATH="$MOCK_FAIL_BIN:$OLD_PATH" bash "$HOOK_SCRIPT" 2>"$out3_err")
+set +e
+(cd "$r3" && TMPDIR="$TMP_FAIL" PATH="$MOCK_FAIL_BIN:$OLD_PATH" bash "$HOOK_SCRIPT" >/dev/null 2>"$out3_err")
 rc3=$?
 set -e
 err3="$(cat "$out3_err")"
@@ -165,13 +163,7 @@ assert_contains "preserved log contains qmd failure output" "$(cat "$preserved_l
 echo "Test 4: skips cleanly when no .md file is staged"
 MARKER_SKIP="$WORK/qmd-skip.marker"
 MOCK_SKIP_BIN="$WORK/mock-skip-bin"
-mkdir -p "$MOCK_SKIP_BIN"
-cat > "$MOCK_SKIP_BIN/qmd" <<MOCK_EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" > "$MARKER_SKIP"
-exit 0
-MOCK_EOF
-chmod +x "$MOCK_SKIP_BIN/qmd"
+make_mock_qmd "$MOCK_SKIP_BIN" "$MARKER_SKIP"
 
 r4="$(make_staged_repo repo-skip "notes.txt")"
 
@@ -187,15 +179,8 @@ assert_absent "qmd was not invoked for non-markdown commit" "$MARKER_SKIP"
 
 echo "Test 5: mktemp failure warns on stderr instead of silently no-oping"
 MOCK_BAD_MKTEMP_BIN="$WORK/mock-bad-mktemp-bin"
-mkdir -p "$MOCK_BAD_MKTEMP_BIN"
 MARKER_BAD="$WORK/qmd-bad-mktemp.marker"
-
-cat > "$MOCK_BAD_MKTEMP_BIN/qmd" <<MOCK_EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" > "$MARKER_BAD"
-exit 0
-MOCK_EOF
-chmod +x "$MOCK_BAD_MKTEMP_BIN/qmd"
+make_mock_qmd "$MOCK_BAD_MKTEMP_BIN" "$MARKER_BAD"
 
 cat > "$MOCK_BAD_MKTEMP_BIN/mktemp" <<'MOCK_EOF'
 #!/usr/bin/env bash
@@ -206,9 +191,9 @@ chmod +x "$MOCK_BAD_MKTEMP_BIN/mktemp"
 
 r5="$(make_staged_repo repo-bad-mktemp "readme.md")"
 
-set +e
 out5_err="$WORK/test5.stderr"
-out5_std=$(cd "$r5" && PATH="$MOCK_BAD_MKTEMP_BIN:$OLD_PATH" bash "$HOOK_SCRIPT" 2>"$out5_err")
+set +e
+(cd "$r5" && PATH="$MOCK_BAD_MKTEMP_BIN:$OLD_PATH" bash "$HOOK_SCRIPT" >/dev/null 2>"$out5_err")
 rc5=$?
 set -e
 err5="$(cat "$out5_err")"
@@ -222,13 +207,7 @@ assert_contains "stderr emits diagnostic warning on mktemp failure" "$err5" "fai
 echo "Test 6: TMPDIR unset falls back cleanly to /tmp"
 MARKER_NOTMP="$WORK/qmd-notmp.marker"
 MOCK_NOTMP_BIN="$WORK/mock-notmp-bin"
-mkdir -p "$MOCK_NOTMP_BIN"
-cat > "$MOCK_NOTMP_BIN/qmd" <<MOCK_EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" > "$MARKER_NOTMP"
-exit 0
-MOCK_EOF
-chmod +x "$MOCK_NOTMP_BIN/qmd"
+make_mock_qmd "$MOCK_NOTMP_BIN" "$MARKER_NOTMP"
 
 r6="$(make_staged_repo repo-notmp "index.md")"
 

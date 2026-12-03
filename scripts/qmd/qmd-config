@@ -331,11 +331,11 @@ remove_collection() { # name
 #======================================================================
 # Scheduled-refresh helpers
 #
-# The scheduling mechanism differs by platform: macOS uses launchd, other Unix
-# systems use the user crontab. systemd timers are deliberately not supported,
-# since cron is available essentially everywhere Linux is and needs no unit
-# files. QMD_PLATFORM is overridable so tests can exercise both paths on one
-# machine.
+# The scheduling mechanism differs by platform: macOS uses launchd, Windows uses
+# Task Scheduler (schtasks via Git Bash), and other Unix systems use the user
+# crontab. systemd timers are deliberately not supported, since cron is available
+# essentially everywhere Linux is and needs no unit files. QMD_PLATFORM and
+# QMD_SCHEDULE_LABEL are overridable so tests can exercise every path safely.
 #======================================================================
 
 SCHEDULE_LABEL="${QMD_SCHEDULE_LABEL:-local.qmd.refresh}"
