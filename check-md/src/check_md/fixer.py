@@ -21,6 +21,7 @@ limitations under the License.
 from pathlib import Path
 from typing import List
 
+from .config import CheckMdConfig
 from .formatting import format_violation_display
 from .models import FileResult, Violation
 from .rules import FixStrategy, Rule, get_all_rules
@@ -29,13 +30,22 @@ from .rules import FixStrategy, Rule, get_all_rules
 class FileFixer:
     """Fixes violations in Markdown files with backup support."""
 
-    def __init__(self, strategy: FixStrategy = FixStrategy.CONSERVATIVE) -> None:
-        """Initialize fixer with rules.
+    def __init__(
+        self,
+        strategy: FixStrategy = FixStrategy.CONSERVATIVE,
+        config: CheckMdConfig | None = None,
+    ) -> None:
+        """Initialize fixer with rules and optional configuration.
 
         Args:
             strategy: Fix strategy (CONSERVATIVE or AGGRESSIVE)
+            config: Optional CheckMdConfig controlling which rules are enabled
         """
-        self.rules = {rule.rule_id: rule for rule in get_all_rules()}
+        self.config = config
+        rules = get_all_rules()
+        if config is not None:
+            rules = [r for r in rules if config.is_rule_enabled(r.rule_id)]
+        self.rules = {rule.rule_id: rule for rule in rules}
         self.strategy = strategy
 
     def fix_file(
@@ -152,7 +162,7 @@ class FileFixer:
         # Re-check for violations
         from .checker import MarkdownChecker
 
-        checker = MarkdownChecker(rules=list(self.rules.values()))
+        checker = MarkdownChecker(rules=list(self.rules.values()), config=self.config)
         result = checker.check_file(file_path)
 
         # If no violations remain, we're done

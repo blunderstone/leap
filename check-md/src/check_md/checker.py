@@ -18,10 +18,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import copy
 from pathlib import Path
 from typing import Union
 
-from .models import FileResult
+from .config import CheckMdConfig
+from .models import FileResult, Severity
 from .rules import Rule, build_ignore_set, get_all_rules
 
 
@@ -32,13 +34,31 @@ class MarkdownChecker:
     aggregates violations, and returns results.
     """
 
-    def __init__(self, rules: list[Rule] | None = None) -> None:
-        """Initialize checker with rules.
+    def __init__(
+        self,
+        rules: list[Rule] | None = None,
+        config: CheckMdConfig | None = None,
+    ) -> None:
+        """Initialize checker with rules and optional configuration.
 
         Args:
             rules: List of rules to check (defaults to all enabled rules)
+            config: Optional CheckMdConfig controlling rule enablement and severity
         """
-        self.rules = rules if rules is not None else get_all_rules()
+        self.config = config
+        base_rules = rules if rules is not None else get_all_rules()
+
+        if config is not None:
+            configured_rules: list[Rule] = []
+            for rule in base_rules:
+                if not config.is_rule_enabled(rule.rule_id):
+                    continue
+                configured_rule = copy.copy(rule)
+                configured_rule.severity = Severity(config.get_rule_severity(rule.rule_id))
+                configured_rules.append(configured_rule)
+            self.rules = configured_rules
+        else:
+            self.rules = base_rules
 
     def check_file(self, file_path: Union[str, Path]) -> FileResult:
         """Check a single Markdown file against all rules.
