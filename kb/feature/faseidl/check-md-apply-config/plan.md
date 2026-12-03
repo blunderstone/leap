@@ -65,11 +65,11 @@ This plan wires `.check-md.yml` `rules:` and `scoring:` configuration settings e
 
 ### Success Criteria
 
-- [ ] `CheckMdConfig` resolves all five rules (`rule_1`–`rule_5` and `ADR-002-R1`–`ADR-002-R5`) via a single centralized helper without duplicating `rule_key_map`.
-- [ ] `CheckMdConfig.load()` safely handles `rules: null`, `scoring: null`, float thresholds, case-insensitive severities, and warns + falls back to `"error"` on unrecognized severities without losing other config sections.
-- [ ] `Severity.INFO`, updated `Violation.__str__()`, and `FileResult.info_count` are implemented and tested.
-- [ ] All five rules in `rules.py` emit violations using `self.severity` (defaulting to `Severity.ERROR`) with zero regressions in existing rule tests.
-- [ ] Phase unit tests pass and coverage on modified modules meets or exceeds 90%.
+- [x] `CheckMdConfig` resolves all five rules (`rule_1`–`rule_5` and `ADR-002-R1`–`ADR-002-R5`) via a single centralized helper without duplicating `rule_key_map`.
+- [x] `CheckMdConfig.load()` safely handles `rules: null`, `scoring: null`, float thresholds, case-insensitive severities, and warns + falls back to `"error"` on unrecognized severities without losing other config sections.
+- [x] `Severity.INFO`, updated `Violation.__str__()`, and `FileResult.info_count` are implemented and tested.
+- [x] All five rules in `rules.py` emit violations using `self.severity` (defaulting to `Severity.ERROR`) with zero regressions in existing rule tests.
+- [x] Phase unit tests pass and coverage on modified modules meets or exceeds 90%.
 
 ### Explicitly Deferred
 
