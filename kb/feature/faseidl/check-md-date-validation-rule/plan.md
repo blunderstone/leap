@@ -199,11 +199,11 @@ This plan implements `MD-DATE-001` (`iso-date-format`) for automated ISO 8601 (`
 
 ### Success Criteria
 
-- [ ] `MD-DATE-001` is registered in `get_all_rules()` and mapped to `iso-date-format` in `config.py`'s `RULE_KEY_MAP`.
-- [ ] All config, severity, checker, ignore-comment, and end-to-end CLI integration tests pass across `text`, `json`, `github`, `--fix`, `--dry-run`, `--fix-strategy aggressive`, and `--report`.
-- [ ] `check-md/README.md` accurately documents `MD-DATE-001` and its `.check-md.yml` configuration.
-- [ ] `GEMINI.md` documents the repo-local `/leap-start` GitHub Project board **In Progress** rule and passes `check-md`.
-- [ ] Code coverage meets or exceeds 90%, and `scripts/run-all-checks.sh` (including workspace-wide `check-md`) passes with zero failures.
+- [x] `MD-DATE-001` is registered in `get_all_rules()` and mapped to `iso-date-format` in `config.py`'s `RULE_KEY_MAP`.
+- [x] All config, severity, checker, ignore-comment, and end-to-end CLI integration tests pass across `text`, `json`, `github`, `--fix`, `--dry-run`, `--fix-strategy aggressive`, and `--report`.
+- [x] `check-md/README.md` accurately documents `MD-DATE-001` and its `.check-md.yml` configuration.
+- [x] `GEMINI.md` documents the repo-local `/leap-start` GitHub Project board **In Progress** rule and passes `check-md`.
+- [x] Code coverage meets or exceeds 90%, and `scripts/run-all-checks.sh` (including workspace-wide `check-md`) passes with zero failures.
 
 ### Explicitly Deferred
 

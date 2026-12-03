@@ -102,13 +102,13 @@ Line-level metadata header matching and ISO 8601 date validation are straightfor
 
 ## Success Criteria
 
-- [ ] `RuleDateFormatting` (`MD-DATE-001`) validates all seven metadata date labels (`Date`, `Last Updated`, `Date Created`, `Date Started`, `Date Completed`, `Updated`, `Created`) against strict ISO 8601 (`YYYY-MM-DD`) and valid calendar dates.
-- [ ] Unpopulated template placeholders (`[YYYY-MM-DD]`, `[Date]`, `<YYYY-MM-DD>`, `YYYY-MM-DD`) and lines inside code blocks produce zero false positives.
-- [ ] `--fix` safely and idempotently converts unambiguous alternative date formats (natural English, year-first alternate separators, and unambiguous `DD/MM`/`MM/DD` dates) to `YYYY-MM-DD` while preserving label formatting and trailing `<br>` tags.
-- [ ] Ambiguous numeric dates (e.g., `01/02/2026`), incomplete dates (e.g., `October 2025`), and invalid calendar dates are flagged for manual correction without auto-modifying them, and `FileFixer` converges cleanly in both `conservative` and `aggressive` strategies.
-- [ ] `.check-md.yml` supports configuring `MD-DATE-001` via `iso-date-format` or `MD-DATE-001` (`enabled`, `severity`, boolean shorthand), and all existing `check-md-ignore*` HTML comments suppress `MD-DATE-001` violations consistently.
-- [ ] `GEMINI.md` includes a clear repo-local rule instructing agents to move the corresponding GitHub issue to **In Progress** on the **LEAP Development** project board during `/leap-start`.
-- [ ] Code coverage meets or exceeds 90% for new and modified modules, `check-md/README.md` is updated, and `scripts/run-all-checks.sh` (including workspace-wide `check-md` and `pytest`) passes with zero failures.
+- [x] `RuleDateFormatting` (`MD-DATE-001`) validates all seven metadata date labels (`Date`, `Last Updated`, `Date Created`, `Date Started`, `Date Completed`, `Updated`, `Created`) against strict ISO 8601 (`YYYY-MM-DD`) and valid calendar dates.
+- [x] Unpopulated template placeholders (`[YYYY-MM-DD]`, `[Date]`, `<YYYY-MM-DD>`, `YYYY-MM-DD`) and lines inside code blocks produce zero false positives.
+- [x] `--fix` safely and idempotently converts unambiguous alternative date formats (natural English, year-first alternate separators, and unambiguous `DD/MM`/`MM/DD` dates) to `YYYY-MM-DD` while preserving label formatting and trailing `<br>` tags.
+- [x] Ambiguous numeric dates (e.g., `01/02/2026`), incomplete dates (e.g., `October 2025`), and invalid calendar dates are flagged for manual correction without auto-modifying them, and `FileFixer` converges cleanly in both `conservative` and `aggressive` strategies.
+- [x] `.check-md.yml` supports configuring `MD-DATE-001` via `iso-date-format` or `MD-DATE-001` (`enabled`, `severity`, boolean shorthand), and all existing `check-md-ignore*` HTML comments suppress `MD-DATE-001` violations consistently.
+- [x] `GEMINI.md` includes a clear repo-local rule instructing agents to move the corresponding GitHub issue to **In Progress** on the **LEAP Development** project board during `/leap-start`.
+- [x] Code coverage meets or exceeds 90% for new and modified modules, `check-md/README.md` is updated, and `scripts/run-all-checks.sh` (including workspace-wide `check-md` and `pytest`) passes with zero failures.
 
 ## Constraints
 
