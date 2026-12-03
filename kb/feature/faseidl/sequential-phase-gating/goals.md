@@ -1,7 +1,7 @@
 # Sequential Phase Gating Goals
 
 **Author:** [F. Andy Seidl](https://www.linkedin.com/in/faseidl/)<br>
-**Date:** August 24, 2026
+**Date:** 2026-08-24
 
 ---
 

@@ -1,7 +1,7 @@
 # LEAP Methodology
 
 **Author:** [F. Andy Seidl](https://www.linkedin.com/in/faseidl/)<br>
-**Date:** October 2025 (updated 2025-11-07)
+**Date:** 2025-11-07
 
 ---
 
