@@ -669,10 +669,17 @@ case "$sub" in
     if [ -n "${MOCK_LAUNCHCTL_WRITE_LOG:-}" ] && [ -n "${QMD_REFRESH_LOG:-}" ]; then
       printf '%s\n' "$MOCK_LAUNCHCTL_WRITE_LOG" > "$QMD_REFRESH_LOG"
     fi
+    if [ -n "${MOCK_LAUNCHCTL_KICKSTART_FLAG:-}" ]; then
+      : > "$MOCK_LAUNCHCTL_KICKSTART_FLAG"
+    fi
     exit "${MOCK_LAUNCHCTL_KICKSTART_RC:-0}"
     ;;
   list)
-    printf '%b' "${MOCK_LAUNCHCTL_LIST_OUTPUT:-PID\tStatus\tLabel\n}"
+    if [ -n "${MOCK_LAUNCHCTL_KICKSTART_FLAG:-}" ] && [ -f "${MOCK_LAUNCHCTL_KICKSTART_FLAG}" ] && [ -n "${MOCK_LAUNCHCTL_LIST_AFTER_KICKSTART:-}" ]; then
+      printf '%b' "$MOCK_LAUNCHCTL_LIST_AFTER_KICKSTART"
+    else
+      printf '%b' "${MOCK_LAUNCHCTL_LIST_OUTPUT:-PID\tStatus\tLabel\n}"
+    fi
     exit 0
     ;;
   *)
@@ -913,6 +920,319 @@ set -e
 assert_exit_code "crontab write failure does not abort qmd-config" 0 "$rc_cron_e" "$out_cron_e"
 assert_absent "omits success checkmark on crontab failure" "$out_cron_e" "✓ daily refresh installed"
 assert_contains "warns on crontab write failure" "$out_cron_e" "Warning:"
+
+# ---- Test 18: launchd observed-health checks, repair, custom preservation & removal ----
+
+echo "Test 18: launchd observed-health checks, repair, custom preservation, and removal"
+PLIST_TEST="$HOME/Library/LaunchAgents/local.qmd.refresh.test.plist"
+LAUNCHCTL_KS_FLAG="$WORK/launchctl-kickstarted.flag"
+
+write_test_plist() { # program_arg0 [program_arg1] [extra_comment]
+  local prog="$1" arg1="${2:-embed}" comment="${3:-}"
+  mkdir -p "$(dirname "$PLIST_TEST")"
+  cat > "$PLIST_TEST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ${comment} -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.qmd.refresh.test</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${prog}</string>
+    <string>${arg1}</string>
+  </array>
+</dict>
+</plist>
+PLIST
+}
+
+run_launchd_existing() { # list_before list_after plist_buddy_override [args...]
+  local list_before="$1" list_after="$2" pb_override="$3"
+  shift 3
+  : > "$LAUNCHCTL_LOG"
+  rm -f "$LAUNCHCTL_KS_FLAG"
+  (
+    PATH="$MOCK_LAUNCHD_QMD_BIN:$MOCK_LAUNCHD_TOOLS:$OLD_PATH" \
+    QMD_PLATFORM="Darwin" \
+    QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+    QMD_REFRESH_LOG="$WORK/launchd-p2.log" \
+    QMD_PLIST_BUDDY="$pb_override" \
+    MOCK_LAUNCHCTL_LOG="$LAUNCHCTL_LOG" \
+    MOCK_LAUNCHCTL_LOAD_RC=0 \
+    MOCK_LAUNCHCTL_KICKSTART_RC=0 \
+    MOCK_LAUNCHCTL_LIST_OUTPUT="$list_before" \
+    MOCK_LAUNCHCTL_KICKSTART_FLAG="$LAUNCHCTL_KS_FLAG" \
+    MOCK_LAUNCHCTL_LIST_AFTER_KICKSTART="$list_after" \
+    "$r_launchd/utils/qmd/qmd-config" "$@" 2>&1
+  )
+}
+
+echo "Test 18a: missing launchd plist reports action=install in --dry-run"
+rm -f "$PLIST_TEST"
+out_18a=$(run_launchd_existing "PID\tStatus\tLabel\n" "" "" --dry-run)
+assert_contains "missing plist dry-run reports action=install" "$out_18a" "SCHEDULE mechanism=launchd action=install"
+
+echo "Test 18b: launchd plist with exit 126 triggers action=repair and reinstalls qmd embed"
+write_test_plist "$MOCK_LAUNCHD_QMD_BIN/qmd" "--quiet" "broken-126"
+out_18b_dry=$(run_launchd_existing "PID\tStatus\tLabel\n-\t126\tlocal.qmd.refresh.test\n" "" "" --dry-run)
+assert_contains "exit 126 dry-run reports action=repair" "$out_18b_dry" "SCHEDULE mechanism=launchd action=repair"
+
+set +e
+out_18b=$(run_launchd_existing "PID\tStatus\tLabel\n-\t126\tlocal.qmd.refresh.test\n" "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" "")
+rc_18b=$?
+set -e
+plist_18b="$(cat "$PLIST_TEST")"
+assert_exit_code "launchd exit 126 repair exits 0" 0 "$rc_18b" "$out_18b"
+assert_contains "launchd exit 126 prints repair notice" "$out_18b" "repairing"
+assert_contains "launchd exit 126 repair verifies successfully" "$out_18b" "✓ daily refresh installed"
+assert_contains "repaired plist schedules qmd embed" "$plist_18b" "<string>embed</string>"
+assert_absent "repaired plist replaced broken-126 plist" "$plist_18b" "broken-126"
+
+echo "Test 18c: launchd plist with missing or non-executable target triggers repair (PlistBuddy and awk)"
+write_test_plist "/nonexistent/deleted/qmd-refresh" "--quiet" "missing-target"
+out_18c_dry=$(run_launchd_existing "PID\tStatus\tLabel\n-\t-\tlocal.qmd.refresh.test\n" "" "" --dry-run)
+assert_contains "missing target dry-run reports action=repair" "$out_18c_dry" "SCHEDULE mechanism=launchd action=repair"
+
+out_18c_awk_dry=$(run_launchd_existing "PID\tStatus\tLabel\n-\t-\tlocal.qmd.refresh.test\n" "" "/nonexistent/PlistBuddy" --dry-run)
+assert_contains "missing target dry-run with awk fallback reports action=repair" "$out_18c_awk_dry" "SCHEDULE mechanism=launchd action=repair"
+
+NONEXEC_BIN="$WORK/nonexec-qmd"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$NONEXEC_BIN"
+chmod -x "$NONEXEC_BIN"
+write_test_plist "$NONEXEC_BIN" "embed" "nonexec-target"
+set +e
+out_18c_run=$(run_launchd_existing "PID\tStatus\tLabel\n" "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" "/nonexistent/PlistBuddy")
+rc_18c_run=$?
+set -e
+assert_exit_code "non-executable target repair exits 0" 0 "$rc_18c_run" "$out_18c_run"
+assert_contains "non-executable target triggers repair notice" "$out_18c_run" "repairing"
+assert_contains "repaired plist points to resolved qmd binary" "$(cat "$PLIST_TEST")" "<string>$MOCK_LAUNCHD_QMD_BIN/qmd</string>"
+
+echo "Test 18d: working custom launchd plist (with spaces in path) is preserved untouched"
+CUSTOM_LD_DIR="$WORK/custom launchd bin"
+mkdir -p "$CUSTOM_LD_DIR"
+CUSTOM_LD_BIN="$CUSTOM_LD_DIR/my-custom-qmd"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$CUSTOM_LD_BIN"
+chmod +x "$CUSTOM_LD_BIN"
+write_test_plist "$CUSTOM_LD_BIN" "--my-custom-flag" "CUSTOM-USER-MARKER"
+
+out_18d_dry_pb=$(run_launchd_existing "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" "" "" --dry-run)
+assert_contains "working custom plist dry-run (PlistBuddy) reports already-installed" "$out_18d_dry_pb" "SCHEDULE mechanism=launchd action=already-installed"
+
+out_18d_dry_awk=$(run_launchd_existing "PID\tStatus\tLabel\n-\t-\tlocal.qmd.refresh.test\n" "" "/nonexistent/PlistBuddy" --dry-run)
+assert_contains "working custom plist dry-run (awk fallback, status -) reports already-installed" "$out_18d_dry_awk" "SCHEDULE mechanism=launchd action=already-installed"
+
+set +e
+out_18d_run=$(run_launchd_existing "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" "" "/nonexistent/PlistBuddy")
+rc_18d_run=$?
+set -e
+plist_18d_after="$(cat "$PLIST_TEST")"
+assert_exit_code "working custom plist run exits 0" 0 "$rc_18d_run" "$out_18d_run"
+assert_contains "working custom plist prints already installed (unchanged)" "$out_18d_run" "✓ already installed (unchanged)"
+assert_contains "working custom plist retains CUSTOM-USER-MARKER" "$plist_18d_after" "CUSTOM-USER-MARKER"
+assert_contains "working custom plist retains custom executable path" "$plist_18d_after" "<string>$CUSTOM_LD_BIN</string>"
+
+echo "Test 18e: --remove-schedule and --uninstall remove broken launchd plist"
+write_test_plist "/nonexistent/deleted/qmd-refresh" "--quiet" "broken-remove"
+set +e
+out_18e_rm=$(run_launchd_existing "PID\tStatus\tLabel\n-\t126\tlocal.qmd.refresh.test\n" "" "" --remove-schedule)
+rc_18e_rm=$?
+set -e
+assert_exit_code "broken launchd --remove-schedule exits 0" 0 "$rc_18e_rm" "$out_18e_rm"
+assert_contains "broken launchd --remove-schedule removes schedule" "$out_18e_rm" "✓ daily refresh removed"
+assert_absent "broken launchd --remove-schedule does not claim none installed" "$out_18e_rm" "none installed"
+assert_absent "broken launchd plist deleted by --remove-schedule" "$PLIST_TEST"
+
+write_test_plist "/nonexistent/deleted/qmd-refresh" "--quiet" "broken-uninstall"
+set +e
+out_18e_un=$(run_launchd_existing "PID\tStatus\tLabel\n-\t126\tlocal.qmd.refresh.test\n" "" "" --uninstall)
+rc_18e_un=$?
+set -e
+assert_exit_code "broken launchd --uninstall exits 0" 0 "$rc_18e_un" "$out_18e_un"
+assert_contains "broken launchd --uninstall removes schedule" "$out_18e_un" "✓ daily refresh removed"
+assert_absent "broken launchd --uninstall does not claim none installed" "$out_18e_un" "none installed"
+assert_absent "broken launchd plist deleted by --uninstall" "$PLIST_TEST"
+
+# ---- Test 19: cron observed-health checks, repair, custom preservation & removal ----
+
+echo "Test 19: cron observed-health checks, repair, custom preservation, and removal"
+
+echo "Test 19a: broken cron entry pointing at deleted qmd-refresh triggers repair without duplicates"
+cat > "$CRONTAB_STATE" <<'CRON_EOF'
+0 3 * * * /usr/local/bin/unrelated-backup.sh
+0 6 * * * PATH=/usr/bin /nonexistent/deleted-repo/scripts/qmd/qmd-refresh --quiet
+CRON_EOF
+out_19a_dry=$(run_cron_config "" 0 --dry-run)
+assert_contains "broken cron dry-run reports action=repair" "$out_19a_dry" "SCHEDULE mechanism=cron action=repair"
+
+set +e
+out_19a=$(run_cron_config "" 0)
+rc_19a=$?
+set -e
+cron_19a="$(cat "$CRONTAB_STATE")"
+cron_19a_qmd_count="$(printf '%s\n' "$cron_19a" | grep -c 'qmd' || true)"
+assert_exit_code "broken cron repair exits 0" 0 "$rc_19a" "$out_19a"
+assert_contains "broken cron prints repair notice" "$out_19a" "repairing"
+assert_equals "broken cron repair leaves exactly one qmd entry" "1" "$cron_19a_qmd_count"
+assert_contains "broken cron repaired to resolved qmd embed" "$cron_19a" "$MOCK_CRON_BIN/qmd embed # local.qmd.refresh.test"
+assert_absent "broken cron removed deleted qmd-refresh path" "$cron_19a" "deleted-repo"
+assert_contains "broken cron preserved unrelated entry" "$cron_19a" "unrelated-backup.sh"
+
+echo "Test 19b: working custom cron entry (including quoted path with spaces) is preserved untouched"
+CUSTOM_CRON_DIR="$WORK/custom cron dir"
+mkdir -p "$CUSTOM_CRON_DIR"
+CUSTOM_CRON_BIN="$CUSTOM_CRON_DIR/my-qmd-refresh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$CUSTOM_CRON_BIN"
+chmod +x "$CUSTOM_CRON_BIN"
+CUSTOM_CRON_LINE="0 6 * * * PATH=\"/usr/local/bin:/usr/bin\" \"${CUSTOM_CRON_BIN}\" --quiet # local.qmd.refresh.test"
+printf '%s\n%s\n' "0 3 * * * /usr/local/bin/unrelated-backup.sh" "$CUSTOM_CRON_LINE" > "$CRONTAB_STATE"
+
+out_19b_dry=$(run_cron_config "" 0 --dry-run)
+assert_contains "working custom cron dry-run reports already-installed" "$out_19b_dry" "SCHEDULE mechanism=cron action=already-installed"
+
+set +e
+out_19b=$(run_cron_config "" 0)
+rc_19b=$?
+set -e
+cron_19b="$(cat "$CRONTAB_STATE")"
+assert_exit_code "working custom cron run exits 0" 0 "$rc_19b" "$out_19b"
+assert_contains "working custom cron prints already installed (unchanged)" "$out_19b" "✓ already installed (unchanged)"
+assert_contains "working custom cron entry untouched" "$cron_19b" "$CUSTOM_CRON_LINE"
+
+echo "Test 19c: --remove-schedule and --uninstall remove broken cron entry"
+cat > "$CRONTAB_STATE" <<'CRON_EOF'
+0 3 * * * /usr/local/bin/unrelated-backup.sh
+0 6 * * * PATH=/usr/bin /nonexistent/deleted-repo/scripts/qmd/qmd-refresh --quiet
+CRON_EOF
+set +e
+out_19c_rm=$(run_cron_config "" 0 --remove-schedule)
+rc_19c_rm=$?
+set -e
+cron_19c_rm="$(cat "$CRONTAB_STATE")"
+assert_exit_code "broken cron --remove-schedule exits 0" 0 "$rc_19c_rm" "$out_19c_rm"
+assert_contains "broken cron --remove-schedule reports removal" "$out_19c_rm" "✓ daily refresh removed from your crontab"
+assert_absent "broken cron --remove-schedule does not claim none installed" "$out_19c_rm" "none installed"
+assert_absent "broken cron entry removed by --remove-schedule" "$cron_19c_rm" "deleted-repo"
+assert_contains "unrelated cron entry preserved by --remove-schedule" "$cron_19c_rm" "unrelated-backup.sh"
+
+cat > "$CRONTAB_STATE" <<'CRON_EOF'
+0 3 * * * /usr/local/bin/unrelated-backup.sh
+0 6 * * * PATH=/usr/bin /nonexistent/deleted-repo/scripts/qmd/qmd-refresh --quiet
+CRON_EOF
+set +e
+out_19c_un=$(run_cron_config "" 0 --uninstall)
+rc_19c_un=$?
+set -e
+cron_19c_un="$(cat "$CRONTAB_STATE")"
+assert_exit_code "broken cron --uninstall exits 0" 0 "$rc_19c_un" "$out_19c_un"
+assert_contains "broken cron --uninstall reports removal" "$out_19c_un" "✓ daily refresh removed from your crontab"
+assert_absent "broken cron --uninstall does not claim none installed" "$out_19c_un" "none installed"
+assert_absent "broken cron entry removed by --uninstall" "$cron_19c_un" "deleted-repo"
+
+# ---- Test 20: schtasks observed-health checks, repair & broken removal ------
+
+echo "Test 20: Windows schtasks observed-health checks, repair, and broken removal"
+cat > "$MOCK_WIN_BIN/schtasks" <<'MOCK_EOF'
+#!/usr/bin/env bash
+printf 'MSYS2_ARG_CONV_EXCL=%s ARGS=%s\n' "${MSYS2_ARG_CONV_EXCL:-<unset>}" "$*" >> "$MOCK_SCHTASKS_LOG"
+sub="${1:-}"
+case "$sub" in
+  /query)
+    rc="${MOCK_SCHTASKS_QUERY_RC:-1}"
+    if [ "$rc" -eq 0 ] && [ -n "${MOCK_SCHTASKS_LAST_RESULT:-}" ]; then
+      printf 'TaskName:      \\%s\r\n' "local.qmd.refresh.test"
+      printf 'Last Result:   %s\r\n' "$MOCK_SCHTASKS_LAST_RESULT"
+    fi
+    exit "$rc"
+    ;;
+  /create)
+    if [ "${MOCK_SCHTASKS_CREATE_RC:-0}" -ne 0 ]; then
+      echo "ERROR: Access is denied." >&2
+    fi
+    exit "${MOCK_SCHTASKS_CREATE_RC:-0}"
+    ;;
+  /delete)
+    if [ "${MOCK_SCHTASKS_DELETE_RC:-0}" -ne 0 ]; then
+      echo "ERROR: The specified task name does not exist." >&2
+    fi
+    exit "${MOCK_SCHTASKS_DELETE_RC:-0}"
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+MOCK_EOF
+chmod +x "$MOCK_WIN_BIN/schtasks"
+
+run_win_health_config() { # query_rc last_result [args...]
+  local q_rc="$1" last_res="$2"
+  shift 2
+  : > "$SCHTASKS_LOG"
+  (
+    unset MSYS2_ARG_CONV_EXCL
+    PATH="$MOCK_WIN_BIN:$OLD_PATH" \
+    MOCK_FAKE_GIT_ROOT="$FAKE_GIT_ROOT" \
+    MOCK_SCHTASKS_LOG="$SCHTASKS_LOG" \
+    QMD_PLATFORM="MINGW64_NT-10.0" \
+    QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+    MOCK_SCHTASKS_QUERY_RC="$q_rc" \
+    MOCK_SCHTASKS_LAST_RESULT="$last_res" \
+    MOCK_SCHTASKS_CREATE_RC=0 \
+    MOCK_SCHTASKS_DELETE_RC=0 \
+    "$r_win/utils/qmd/qmd-config" "$@" 2>&1
+  )
+}
+
+echo "Test 20a: healthy schtasks (Last Result 0 and 267011 never-run) stay unchanged"
+out_20a_zero=$(run_win_health_config 0 0 --dry-run)
+assert_contains "schtasks Last Result 0 reports already-installed" "$out_20a_zero" "SCHEDULE mechanism=schtasks action=already-installed"
+
+out_20a_never=$(run_win_health_config 0 267011 --dry-run)
+assert_contains "schtasks Last Result 267011 (never run) reports already-installed" "$out_20a_never" "SCHEDULE mechanism=schtasks action=already-installed"
+
+set +e
+out_20a_run=$(run_win_health_config 0 0)
+rc_20a_run=$?
+set -e
+sch_log_20a="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "healthy schtasks run exits 0" 0 "$rc_20a_run" "$out_20a_run"
+assert_contains "healthy schtasks prints already installed (unchanged)" "$out_20a_run" "✓ already installed (unchanged)"
+assert_absent "healthy schtasks does not invoke /create" "$sch_log_20a" "ARGS=/create"
+
+echo "Test 20b: failing schtasks (Last Result 1) triggers action=repair and reinstalls"
+out_20b_dry=$(run_win_health_config 0 1 --dry-run)
+assert_contains "failing schtasks dry-run reports action=repair" "$out_20b_dry" "SCHEDULE mechanism=schtasks action=repair"
+
+set +e
+out_20b_run=$(run_win_health_config 0 1)
+rc_20b_run=$?
+set -e
+sch_log_20b="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "failing schtasks repair exits 0" 0 "$rc_20b_run" "$out_20b_run"
+assert_contains "failing schtasks prints repair notice" "$out_20b_run" "repairing"
+assert_contains "failing schtasks repair invokes /create" "$sch_log_20b" "ARGS=/create /tn local.qmd.refresh.test"
+
+echo "Test 20c: --remove-schedule and --uninstall remove failing schtasks task"
+set +e
+out_20c_rm=$(run_win_health_config 0 1 --remove-schedule)
+rc_20c_rm=$?
+set -e
+sch_log_20c_rm="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "failing schtasks --remove-schedule exits 0" 0 "$rc_20c_rm" "$out_20c_rm"
+assert_contains "failing schtasks --remove-schedule invokes /delete" "$sch_log_20c_rm" "ARGS=/delete /tn local.qmd.refresh.test /f"
+assert_absent "failing schtasks --remove-schedule does not claim none installed" "$out_20c_rm" "none installed"
+
+set +e
+out_20c_un=$(run_win_health_config 0 1 --uninstall)
+rc_20c_un=$?
+set -e
+sch_log_20c_un="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "failing schtasks --uninstall exits 0" 0 "$rc_20c_un" "$out_20c_un"
+assert_contains "failing schtasks --uninstall invokes /delete" "$sch_log_20c_un" "ARGS=/delete /tn local.qmd.refresh.test /f"
+assert_absent "failing schtasks --uninstall does not claim none installed" "$out_20c_un" "none installed"
 
 # ---- summary ----------------------------------------------------------------
 
