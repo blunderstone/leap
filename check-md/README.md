@@ -1,10 +1,10 @@
 # check-md
 
-A fast, Python-based markdown linter that enforces [ADR leap-adr-002](../kb/adr/leap-adr-002__markdown-formatting-standards.md) formatting standards for LEAP-compliant documentation.
+A fast, Python-based markdown linter that enforces [ADR leap-adr-002](../kb/adr/leap-adr-002__markdown-formatting-standards.md) and [ADR leap-adr-003](../kb/adr/leap-adr-003__standardize-date-formatting.md) formatting standards for LEAP-compliant documentation.
 
 ## Features
 
-- 🔍 **Six Built-in Rules**: Semantic headings (Rule 1), block separation (Rule 2), heading hierarchy (Rule 3), nested code blocks (Rule 4), label-value sequences (Rule 5), and unescaped dollar sign math collisions (`MD-MATH-001`)
+- 🔍 **Seven Built-in Rules**: Semantic headings (Rule 1), block separation (Rule 2), heading hierarchy (Rule 3), nested code blocks (Rule 4), label-value sequences (Rule 5), unescaped dollar sign math collisions (`MD-MATH-001`), and ISO 8601 date formatting (`MD-DATE-001`)
 - 🔧 **Auto-fix Mode**: Automatically correct violations with `--fix`
 - 📊 **Compliance Scoring**: Project and module-level scores (0-100)
 - ⚙️ **Configuration**: `.check-md.yml` for project-specific settings
@@ -364,6 +364,60 @@ Escapes offending unescaped `$` characters to `\$` (CommonMark-compliant and por
 
 Defaults to `warning` (reports collisions without breaking CI exit codes unless escalated to `severity: error` in `.check-md.yml`).
 
+### MD-DATE-001: ISO 8601 Date Formatting
+
+#### Purpose
+
+Enforce strict ISO 8601 (`YYYY-MM-DD`) Gregorian calendar date formatting on Markdown metadata headers per [ADR leap-adr-003](../kb/adr/leap-adr-003__standardize-date-formatting.md), eliminating regional ambiguity (`MM/DD` vs. `DD/MM`) and stylistic git diff churn.
+
+❌ **Wrong** - natural-language, regional numeric, partial, or invalid calendar dates:
+
+```markdown
+**Date:** Thursday, August 27, 2026<br>
+**Last Updated:** 08/27/2026<br>
+**Date Created:** 01/02/2026<br>
+**Date Completed:** 2026-02-30
+```
+
+✅ **Correct** - strict ISO 8601 (`YYYY-MM-DD`):
+
+```markdown
+**Date:** 2026-08-27<br>
+**Last Updated:** 2026-08-27<br>
+**Date Created:** 2026-01-02<br>
+**Date Completed:** 2026-02-28
+```
+
+#### Supported Metadata Labels
+
+Checks start-of-line metadata headers (including optional list bullets and YAML frontmatter keys) in `**Label:** value`, `**Label**: value`, and plain `Label: value` syntax, preserving optional trailing `<br>` tags:
+
+- `Date:`
+- `Last Updated:`
+- `Date Created:`
+- `Date Started:`
+- `Date Completed:`
+- `Updated:`
+- `Created:`
+
+#### Valid Use Cases (Ignored Automatically)
+
+- **Template placeholders & empty values:** `[YYYY-MM-DD]`, `[Date]`, `<YYYY-MM-DD>`, `YYYY-MM-DD`, and blank values
+- **Code blocks:** Fenced code blocks (` ``` ` / `~~~`, including nested fences) and 4-space/tab indented code blocks
+- **Free-form prose:** Inline sentences mentioning `Date:` or `Updated:` mid-sentence
+- **Ignore comments:** All `check-md-ignore*` HTML comment directives
+
+#### Auto-fix
+
+Safely rewrites unambiguous alternative date formats to `YYYY-MM-DD` while preserving original label syntax, indentation, spacing, trailing `<br>` tags, and line endings:
+
+- **Auto-fixed (unambiguous):** Natural-language English dates (`August 27, 2026`, `Thursday, August 27, 2026`, `Aug. 27, 2026`, `27-Aug-2026`, `August 27th, 2026`), year-first numeric dates (`2026/08/27`, `2026.08.27`, `2026-8-7`), and day/month numeric dates when one component is `> 12` or both are equal (`08/27/2026`, `27-08-2026`, `05/05/2026`).
+- **Left unmodified (manual fix required):** Ambiguous numeric dates (`01/02/2026`, `02-01-2026`), 2-digit years (`08/27/26`), partial/annotated dates (`October 2025`), and invalid calendar dates (`2026-02-30`). `FileFixer` converges cleanly in both `conservative` and `aggressive` modes without guessing.
+
+#### Default Severity
+
+Defaults to `error` (configurable via `iso-date-format` or `MD-DATE-001` in `.check-md.yml`).
+
 ## Command-Line Options
 
 ### Basic Options
@@ -430,7 +484,7 @@ Create `.check-md.yml` in your repository root:
 
 ```yaml
 # Rule configuration (supports short keys rule_1..rule_5, no-unescaped-dollar-math-collision,
-# or canonical IDs ADR-002-R1..ADR-002-R5, MD-MATH-001)
+# iso-date-format, or canonical IDs ADR-002-R1..ADR-002-R5, MD-MATH-001, MD-DATE-001)
 rules:
   rule_1:
     enabled: true
@@ -452,6 +506,9 @@ rules:
     severity: warning        # default: warning ("error" | "warning" | "info")
     currency_detection: true # detect $\d+ currency patterns
     flavor_target: "github"  # "commonmark" | "github" | "katex" | "intellij"
+  iso-date-format:
+    enabled: true
+    severity: error          # default: error ("error" | "warning" | "info")
 
 # Scoring thresholds (applied in --report mode)
 scoring:
@@ -670,6 +727,7 @@ ruff src/ tests/
 ## Related Documentation
 
 - [ADR leap-adr-002: Markdown Formatting Standards](../kb/adr/leap-adr-002__markdown-formatting-standards.md)
+- [ADR leap-adr-003: Date Formatting Standardization](../kb/adr/leap-adr-003__standardize-date-formatting.md)
 - [Integration Templates](templates/README.md)
 - [LEAP Methodology](../kb/guide-methodology.md)
 

@@ -1378,7 +1378,9 @@ class TestCliDateFormattingRule:
         assert md_file.read_text(encoding="utf-8") == original
 
         fix_res = runner.invoke(app, [str(md_file), "--fix"])
-        assert fix_res.exit_code == 0, fix_res.output
+        assert fix_res.exit_code == 1, fix_res.output
+        assert "Fixed 1 violations" in fix_res.stdout
+        assert "[MD-DATE-001]" in fix_res.stdout
         assert md_file.read_text(encoding="utf-8") == expected_after_fix
 
         # Re-seed with cascading heading skip + unambiguous + ambiguous dates in aggressive mode
@@ -1392,7 +1394,9 @@ class TestCliDateFormattingRule:
             encoding="utf-8",
         )
         agg_res = runner.invoke(app, [str(md_file), "--fix-strategy", "aggressive"])
-        assert agg_res.exit_code == 0, agg_res.output
+        assert agg_res.exit_code == 1, agg_res.output
+        assert "Fixed 2 violations" in agg_res.stdout
+        assert "[MD-DATE-001]" in agg_res.stdout
         assert md_file.read_text(encoding="utf-8") == (
             "# Guide\n"
             "\n"

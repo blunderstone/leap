@@ -1244,7 +1244,7 @@ class TestFileFixerDateFormatting:
         md_file = tmp_path / "mixed.md"
         md_file.write_text(content, encoding="utf-8")
 
-        all_rules = [*get_all_rules(), RuleDateFormatting()]
+        all_rules = get_all_rules()
         checker = MarkdownChecker(rules=all_rules)
         fixer = FileFixer(strategy=FixStrategy.AGGRESSIVE, rules=all_rules)
 

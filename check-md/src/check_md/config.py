@@ -35,6 +35,7 @@ RULE_KEY_MAP: dict[str, str] = {
     "ADR-002-R4": "rule_4",
     "ADR-002-R5": "rule_5",
     "MD-MATH-001": "no-unescaped-dollar-math-collision",
+    "MD-DATE-001": "iso-date-format",
 }
 
 DEFAULT_SEVERITY = "error"

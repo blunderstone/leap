@@ -2306,4 +2306,5 @@ def get_all_rules() -> list[Rule]:
         Rule4NestedCodeBlocks(),
         Rule5LabelValueSequences(),
         RuleDollarMathCollision(),
+        RuleDateFormatting(),
     ]
