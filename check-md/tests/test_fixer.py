@@ -1237,9 +1237,9 @@ class TestFileFixerDateFormatting:
             "\n"
             "## Section Heading\n"
             "\n"
-            "### Skipped Level\n"
+            "## Skipped Level\n"
             "\n"
-            "#### Deep Level\n"
+            "### Deep Level\n"
         )
         md_file = tmp_path / "mixed.md"
         md_file.write_text(content, encoding="utf-8")

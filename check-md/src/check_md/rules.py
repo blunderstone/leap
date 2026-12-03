@@ -1845,6 +1845,54 @@ _DATE_METADATA_HEADER_PATTERN = re.compile(
 _DATE_TRAILING_SUFFIX_PATTERN = re.compile(r"(?:[ \t]*<br\s*/?>)?[ \t]*$", re.IGNORECASE)
 _ISO_DATE_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
+_WEEKDAY_PREFIX_PATTERN = re.compile(
+    r"^(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?"
+    r"|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\.?,?\s+",
+    re.IGNORECASE,
+)
+_MONTH_FIRST_ENGLISH_PATTERN = re.compile(
+    r"^(?P<month>[A-Za-z]+)\.?\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?P<year>\d{4})$",
+    re.IGNORECASE,
+)
+_DAY_FIRST_ENGLISH_PATTERN = re.compile(
+    r"^(?P<day>\d{1,2})(?:st|nd|rd|th)?[\s-]+(?P<month>[A-Za-z]+)\.?[\s,-]+(?P<year>\d{4})$",
+    re.IGNORECASE,
+)
+_YEAR_FIRST_NUMERIC_PATTERN = re.compile(
+    r"^(?P<year>\d{4})(?P<sep>[/.\-])(?P<month>\d{1,2})(?P=sep)(?P<day>\d{1,2})$"
+)
+_DAY_MONTH_NUMERIC_PATTERN = re.compile(
+    r"^(?P<first>\d{1,2})(?P<sep>[/.\-])(?P<second>\d{1,2})(?P=sep)(?P<year>\d{4})$"
+)
+_SHORT_YEAR_NUMERIC_PATTERN = re.compile(r"^\d{1,2}([/.\-])\d{1,2}\1\d{2}$")
+
+_ENGLISH_MONTHS: dict[str, int] = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+
 _DATE_PLACEHOLDERS: frozenset[str] = frozenset(
     {
         "",
@@ -1953,6 +2001,98 @@ def _is_valid_iso_date(raw_value: str) -> bool:
     return True
 
 
+def _format_calendar_date(year: int, month: int, day: int) -> str | None:
+    """Validate Gregorian calendar bounds and return ``YYYY-MM-DD`` or ``None``."""
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def _try_parse_unambiguous_date(raw_value: str) -> str | None:
+    """Parse an unambiguous non-ISO date value into ``YYYY-MM-DD`` using stdlib only.
+
+    Supports:
+    - English month names/abbreviations with optional weekday prefix and ordinal
+      day suffix (e.g., ``Thursday, August 27, 2026``, ``Aug. 27, 2026``,
+      ``27-Aug-2026``, ``1st Jan 2026``)
+    - Year-first numeric dates with alternate separators or unpadded digits
+      (e.g., ``2026/08/27``, ``2026.08.27``, ``2026-8-7``)
+    - Day/month numeric dates with 4-digit years only when unambiguous: one of
+      the first two components is strictly greater than 12, or both are equal
+      (e.g., ``08/27/2026``, ``27-08-2026``, ``05/05/2026``)
+
+    Refuses to guess on ambiguous numeric dates (e.g., ``01/02/2026``), 2-digit
+    years, partial/annotated dates, and invalid calendar dates.
+
+    Args:
+        raw_value: Extracted date value text from a metadata header line
+
+    Returns:
+        ISO 8601 ``YYYY-MM-DD`` string if unambiguously parseable and valid,
+        or ``None`` otherwise
+    """
+    normalized = " ".join(raw_value.strip().split())
+    if not normalized:
+        return None
+
+    without_weekday = _WEEKDAY_PREFIX_PATTERN.sub("", normalized)
+
+    month_first = _MONTH_FIRST_ENGLISH_PATTERN.match(without_weekday)
+    if month_first:
+        month = _ENGLISH_MONTHS.get(month_first.group("month").lower())
+        if month is None:
+            return None
+        return _format_calendar_date(
+            int(month_first.group("year")), month, int(month_first.group("day"))
+        )
+
+    day_first = _DAY_FIRST_ENGLISH_PATTERN.match(without_weekday)
+    if day_first:
+        month = _ENGLISH_MONTHS.get(day_first.group("month").lower())
+        if month is None:
+            return None
+        return _format_calendar_date(
+            int(day_first.group("year")), month, int(day_first.group("day"))
+        )
+
+    year_first = _YEAR_FIRST_NUMERIC_PATTERN.match(normalized)
+    if year_first:
+        return _format_calendar_date(
+            int(year_first.group("year")),
+            int(year_first.group("month")),
+            int(year_first.group("day")),
+        )
+
+    dm_match = _DAY_MONTH_NUMERIC_PATTERN.match(normalized)
+    if dm_match:
+        first = int(dm_match.group("first"))
+        second = int(dm_match.group("second"))
+        year = int(dm_match.group("year"))
+        if first > 12 and second <= 12:
+            return _format_calendar_date(year, second, first)
+        if second > 12 and first <= 12:
+            return _format_calendar_date(year, first, second)
+        if first == second:
+            return _format_calendar_date(year, first, second)
+        return None
+
+    return None
+
+
+def _is_ambiguous_numeric_date(raw_value: str) -> bool:
+    """Return True when ``raw_value`` is an ambiguous numeric or 2-digit-year date."""
+    normalized = raw_value.strip()
+    if _SHORT_YEAR_NUMERIC_PATTERN.match(normalized):
+        return True
+    dm_match = _DAY_MONTH_NUMERIC_PATTERN.match(normalized)
+    if not dm_match:
+        return False
+    first = int(dm_match.group("first"))
+    second = int(dm_match.group("second"))
+    return 1 <= first <= 12 and 1 <= second <= 12 and first != second
+
+
 class RuleDateFormatting(Rule):
     """
     MD-DATE-001: Enforce ISO 8601 (YYYY-MM-DD) date formatting on metadata headers.
@@ -2004,13 +2144,28 @@ class RuleDateFormatting(Rule):
                 f"Invalid calendar date '{raw_value}' in '{metadata_match.label}' metadata; "
                 "must be a valid ISO 8601 date (YYYY-MM-DD)"
             )
-            fix_hint = "Replace with a valid ISO 8601 calendar date in YYYY-MM-DD format"
+            fix_hint = "Manually replace with a valid ISO 8601 calendar date in YYYY-MM-DD format"
+            auto_fixable = False
         else:
             message = (
                 f"Date '{raw_value}' in '{metadata_match.label}' metadata "
                 "must use ISO 8601 format (YYYY-MM-DD)"
             )
-            fix_hint = "Format date using ISO 8601 standard (YYYY-MM-DD), e.g., 2026-08-27"
+            parsed_iso = _try_parse_unambiguous_date(raw_value)
+            if parsed_iso is not None:
+                fix_hint = f"Replace with ISO 8601 date: {parsed_iso}"
+                auto_fixable = True
+            elif _is_ambiguous_numeric_date(raw_value):
+                fix_hint = (
+                    "Date is ambiguous (MM/DD vs DD/MM or 2-digit year); "
+                    "manually convert to ISO 8601 format (YYYY-MM-DD)"
+                )
+                auto_fixable = False
+            else:
+                fix_hint = (
+                    "Manually convert to ISO 8601 format (YYYY-MM-DD), e.g., 2026-08-27"
+                )
+                auto_fixable = False
 
         return [
             Violation(
@@ -2020,8 +2175,48 @@ class RuleDateFormatting(Rule):
                 message=message,
                 context=context.line.strip(),
                 fix_hint=fix_hint,
+                auto_fixable=auto_fixable,
             )
         ]
+
+    def fix_violation(
+        self,
+        lines: list[str],
+        violation: Violation,
+        strategy: FixStrategy = FixStrategy.CONSERVATIVE,
+    ) -> list[str]:
+        """Auto-fix an unambiguous non-ISO date metadata line to ``YYYY-MM-DD``.
+
+        Preserves original label syntax, indentation, spacing, optional trailing
+        ``<br>`` tags, and line endings verbatim. Leaves ambiguous, partial, or
+        invalid dates unmodified.
+
+        Args:
+            lines: All lines in the file (0-indexed)
+            violation: Violation to fix
+            strategy: Fix strategy (unused; auto-fix is always safe and idempotent)
+
+        Returns:
+            Modified lines if unambiguously fixable, or unchanged lines otherwise
+        """
+        line_idx = violation.line_number - 1
+        if line_idx < 0 or line_idx >= len(lines):
+            return lines
+
+        metadata_match = _parse_date_metadata_line(lines[line_idx])
+        if (
+            metadata_match is None
+            or _is_date_placeholder(metadata_match.raw_value)
+            or _is_valid_iso_date(metadata_match.raw_value)
+        ):
+            return lines
+
+        parsed_iso = _try_parse_unambiguous_date(metadata_match.raw_value)
+        if parsed_iso is None:
+            return lines
+
+        lines[line_idx] = f"{metadata_match.prefix}{parsed_iso}{metadata_match.suffix}"
+        return lines
 
     def check_file(self, lines: list[str]) -> list[Violation]:
         """Check entire file for non-ISO 8601 date metadata headers.
