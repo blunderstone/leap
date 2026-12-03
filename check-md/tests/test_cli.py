@@ -1152,3 +1152,140 @@ class TestCliConfigApplication:
         assert res.exit_code == 0, res.output
         assert not backup_file.exists()
 
+
+class TestCliMathCollisionRule:
+    """End-to-end CLI integration tests for MD-MATH-001."""
+
+    def test_default_warning_severity_across_text_json_and_github_formats(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """MD-MATH-001 defaults to WARNING (exit 0) across text, JSON, and GitHub formats."""
+        monkeypatch.chdir(tmp_path)
+        md_file = tmp_path / "pricing.md"
+        md_file.write_text(
+            "# Pricing\n\n- Frictionless $1/mo & $10/yr pricing\n",
+            encoding="utf-8",
+        )
+
+        text_res = runner.invoke(app, [str(md_file)])
+        assert text_res.exit_code == 0, text_res.output
+        assert "[MD-MATH-001]" in text_res.stdout
+        assert "0 errors, 1 warnings" in text_res.stdout
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        data = json.loads(json_res.stdout)
+        assert data[0]["rule"] == "MD-MATH-001"
+        assert data[0]["severity"] == "warning"
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 0, gh_res.output
+        assert "::warning " in gh_res.stdout
+        assert "[MD-MATH-001]" in gh_res.stdout
+
+    def test_config_severity_error_and_info_control_exit_code_and_annotations(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Escalating MD-MATH-001 to error exits 1; downgrading to info emits ::notice."""
+        monkeypatch.chdir(tmp_path)
+        md_file = tmp_path / "pricing.md"
+        md_file.write_text("# Pricing\n\nTotal cost: $50 USD\n", encoding="utf-8")
+
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  no-unescaped-dollar-math-collision:\n    severity: error\n",
+            encoding="utf-8",
+        )
+        err_res = runner.invoke(app, [str(md_file)])
+        assert err_res.exit_code == 1, err_res.output
+
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  no-unescaped-dollar-math-collision:\n    severity: info\n",
+            encoding="utf-8",
+        )
+        info_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert info_res.exit_code == 0, info_res.output
+        assert "::notice " in info_res.stdout
+
+    def test_config_disable_currency_option_and_commonmark_flavor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """enabled: false, currency_detection: false, and flavor_target: commonmark work via CLI."""
+        monkeypatch.chdir(tmp_path)
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "# Pricing\n\nRanges from $10 to $20 per month.\n",
+            encoding="utf-8",
+        )
+
+        # Baseline without config: MD-MATH-001 flags the currency values
+        baseline_res = runner.invoke(app, [str(md_file)])
+        assert baseline_res.exit_code == 0, baseline_res.output
+        assert "[MD-MATH-001]" in baseline_res.stdout
+
+        # Disabled via config
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  no-unescaped-dollar-math-collision:\n    enabled: false\n",
+            encoding="utf-8",
+        )
+        disabled_res = runner.invoke(app, [str(md_file)])
+        assert disabled_res.exit_code == 0, disabled_res.output
+        assert "No violations found" in disabled_res.stdout
+
+        # currency_detection: false ignores balanced currency pair without '&'
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  no-unescaped-dollar-math-collision:\n    currency_detection: false\n",
+            encoding="utf-8",
+        )
+        no_curr_res = runner.invoke(app, [str(md_file)])
+        assert no_curr_res.exit_code == 0, no_curr_res.output
+        assert "No violations found" in no_curr_res.stdout
+
+        # flavor_target: commonmark suppresses even ampersand collisions
+        md_file.write_text(
+            "# Pricing\n\n- Frictionless $1/mo & $10/yr pricing\n",
+            encoding="utf-8",
+        )
+        (tmp_path / ".check-md.yml").write_text(
+            "rules:\n  no-unescaped-dollar-math-collision:\n    flavor_target: commonmark\n",
+            encoding="utf-8",
+        )
+        cm_res = runner.invoke(app, [str(md_file)])
+        assert cm_res.exit_code == 0, cm_res.output
+        assert "No violations found" in cm_res.stdout
+
+    def test_cli_fix_dry_run_aggressive_and_report_with_math_rule(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """End-to-end --fix --dry-run, --fix, --fix-strategy aggressive, and --report."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Pricing\n"
+            "\n"
+            "- Frictionless $1/mo & $10/yr pricing\n"
+            "- Complexity is $O(1)$ with `$50` code\n"
+        )
+        expected = (
+            "# Pricing\n"
+            "\n"
+            "- Frictionless \\$1/mo & \\$10/yr pricing\n"
+            "- Complexity is $O(1)$ with `$50` code\n"
+        )
+        md_file = tmp_path / "pricing.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert "[MD-MATH-001]" in dry_res.stdout
+        assert md_file.read_text(encoding="utf-8") == original
+
+        report_before = runner.invoke(app, [str(md_file), "--report", "--min-score", "100"])
+        assert report_before.exit_code == 1, report_before.output
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix-strategy", "aggressive"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == expected
+
+        report_after = runner.invoke(app, [str(md_file), "--report", "--min-score", "100"])
+        assert report_after.exit_code == 0, report_after.output
+
+

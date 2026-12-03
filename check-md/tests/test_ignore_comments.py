@@ -269,3 +269,30 @@ class TestIgnoreCommentsIntegration:
             assert result.violations[1].line_number == 10
         finally:
             temp_path.unlink()
+
+    def test_ignore_comments_suppress_math_collision_rule(self, tmp_path: Path) -> None:
+        """Ignore comments (inline, next, begin/end) should suppress MD-MATH-001."""
+        md_file = tmp_path / "math_ignore.md"
+        md_file.write_text(
+            "# Pricing\n"
+            "\n"
+            "Ignored inline: $10 <!-- check-md-ignore -->\n"
+            "\n"
+            "<!-- check-md-ignore-next -->\n"
+            "Ignored next: $1/mo & $10/yr\n"
+            "\n"
+            "<!-- check-md-ignore-begin -->\n"
+            "Ignored range 1: $50 USD\n"
+            "Ignored range 2: $variable\n"
+            "<!-- check-md-ignore-end -->\n"
+            "\n"
+            "Flagged line: $99 total\n",
+            encoding="utf-8",
+        )
+
+        checker = MarkdownChecker()
+        result = checker.check_file(md_file)
+
+        math_violations = [v for v in result.violations if v.rule_id == "MD-MATH-001"]
+        assert [v.line_number for v in math_violations] == [13]
+

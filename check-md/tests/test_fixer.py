@@ -28,7 +28,7 @@ from check_md.checker import MarkdownChecker
 from check_md.config import CheckMdConfig, RuleConfig
 from check_md.fixer import FileFixer
 from check_md.models import FileResult, Severity, Violation
-from check_md.rules import FixStrategy
+from check_md.rules import FixStrategy, RuleDollarMathCollision, get_all_rules
 
 
 @dataclass
@@ -1038,4 +1038,103 @@ class TestFileFixerConfig:
 
         assert fixed_count == 1
         assert md_file.read_text(encoding="utf-8") == "Paragraph\n\n- Missing blank line\n"
+
+
+class TestFileFixerMathCollision:
+    """Tests for FileFixer integration with MD-MATH-001 (RuleDollarMathCollision)."""
+
+    def test_conservative_fix_and_preview_with_math_collision_rule(
+        self, tmp_path: Path
+    ) -> None:
+        """Conservative FileFixer and preview_fixes() should fix MD-MATH-001 cleanly."""
+        content = (
+            "# Pricing\n"
+            "\n"
+            "- Frictionless $1/mo & $10/yr pricing\n"
+            "- Valid math $O(1)$ and inline code `$50` stay untouched\n"
+            "\n"
+            "```bash\n"
+            "price=$10\n"
+            "```\n"
+            "\n"
+            "Total cost: $50 USD\n"
+        )
+        expected = (
+            "# Pricing\n"
+            "\n"
+            "- Frictionless \\$1/mo & \\$10/yr pricing\n"
+            "- Valid math $O(1)$ and inline code `$50` stay untouched\n"
+            "\n"
+            "```bash\n"
+            "price=$10\n"
+            "```\n"
+            "\n"
+            "Total cost: \\$50 USD\n"
+        )
+        md_file = tmp_path / "pricing.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        math_rules = [RuleDollarMathCollision()]
+        checker = MarkdownChecker(rules=math_rules)
+        fixer = FileFixer(strategy=FixStrategy.CONSERVATIVE, rules=math_rules)
+
+        result = checker.check_file(md_file)
+        assert [v.line_number for v in result.violations] == [3, 10]
+
+        previews = fixer.preview_fixes(md_file, result)
+        assert len(previews) == 2
+        assert all("[MD-MATH-001]" in p for p in previews)
+        assert md_file.read_text(encoding="utf-8") == content
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count == 2
+        assert md_file.read_text(encoding="utf-8") == expected
+        assert checker.check_file(md_file).violations == []
+
+    def test_aggressive_multipass_converges_with_math_and_adr002_rules(
+        self, tmp_path: Path
+    ) -> None:
+        """Aggressive mode should fix ADR-002 cascades and MD-MATH-001 without RuntimeError."""
+        content = (
+            "## Overview\n"
+            "\n"
+            "Pricing summary:\n"
+            "- Frictionless $1/mo & $10/yr pricing\n"
+            "- Uses $variable in prose alongside $O(1)$ math\n"
+            "\n"
+            "#### Deep Heading\n"
+            "\n"
+            "##### Deeper Heading\n"
+        )
+        expected = (
+            "## Overview\n"
+            "\n"
+            "Pricing summary:\n"
+            "\n"
+            "- Frictionless \\$1/mo & \\$10/yr pricing\n"
+            "- Uses \\$variable in prose alongside $O(1)$ math\n"
+            "\n"
+            "### Deep Heading\n"
+            "\n"
+            "#### Deeper Heading\n"
+        )
+        md_file = tmp_path / "combined.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        all_rules = [*get_all_rules(), RuleDollarMathCollision()]
+        checker = MarkdownChecker(rules=all_rules)
+        fixer = FileFixer(strategy=FixStrategy.AGGRESSIVE, rules=all_rules)
+
+        result = checker.check_file(md_file)
+        assert {v.rule_id for v in result.violations} == {
+            "ADR-002-R2",
+            "ADR-002-R3",
+            "MD-MATH-001",
+        }
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count >= 4
+        assert md_file.read_text(encoding="utf-8") == expected
+        assert checker.check_file(md_file).violations == []
+
 

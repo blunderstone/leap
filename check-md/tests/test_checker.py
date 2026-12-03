@@ -26,7 +26,11 @@ import pytest
 from check_md.checker import MarkdownChecker
 from check_md.config import CheckMdConfig, RuleConfig
 from check_md.models import Severity
-from check_md.rules import Rule1SemanticHeadings, Rule2BlockSeparation
+from check_md.rules import (
+    Rule1SemanticHeadings,
+    Rule2BlockSeparation,
+    RuleDollarMathCollision,
+)
 
 
 @pytest.fixture
@@ -373,4 +377,56 @@ class TestMarkdownCheckerConfig:
         assert result.violations[0].rule_id == "ADR-002-R1"
         assert result.violations[0].severity == Severity.WARNING
         assert rule1.severity == Severity.ERROR, "caller-provided rule instance must not be mutated"
+
+    def test_default_checker_runs_math_rule_at_warning_severity(
+        self, tmp_path: Path
+    ) -> None:
+        """Default MarkdownChecker should include MD-MATH-001 at Severity.WARNING."""
+        md_file = tmp_path / "pricing.md"
+        md_file.write_text(
+            "# Pricing\n\n- Frictionless $1/mo & $10/yr pricing\n",
+            encoding="utf-8",
+        )
+
+        checker = MarkdownChecker()
+        result = checker.check_file(md_file)
+
+        assert len(result.violations) == 1
+        assert result.violations[0].rule_id == "MD-MATH-001"
+        assert result.violations[0].severity == Severity.WARNING
+        assert result.warning_count == 1
+        assert result.error_count == 0
+
+    def test_config_applies_math_rule_options_without_mutating_caller_rule(
+        self, tmp_path: Path
+    ) -> None:
+        """Config options (currency_detection, flavor_target) must apply safely."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text(
+            "# Note\n\nSymbol $ foo $ and range $10 to $20.\n",
+            encoding="utf-8",
+        )
+        cfg_path = tmp_path / ".check-md.yml"
+        cfg_path.write_text(
+            """
+rules:
+  no-unescaped-dollar-math-collision:
+    enabled: true
+    currency_detection: false
+    flavor_target: katex
+""",
+            encoding="utf-8",
+        )
+        config = CheckMdConfig.load(cfg_path)
+        caller_rule = RuleDollarMathCollision()
+
+        checker = MarkdownChecker(rules=[caller_rule], config=config)
+        result = checker.check_file(md_file)
+
+        assert len(result.violations) == 1
+        assert result.violations[0].rule_id == "MD-MATH-001"
+        assert result.violations[0].severity == Severity.WARNING
+        assert caller_rule.currency_detection is True
+        assert caller_rule.flavor_target == "github"
+
 
