@@ -257,3 +257,164 @@ exclude: "single_string_not_list"
             assert config.exclude == []
         finally:
             temp_path.unlink()
+
+    def test_is_rule_enabled_all_five_rules_short_keys(self) -> None:
+        """Should resolve rule_1 through rule_5 for all five ADR-002 rule IDs."""
+        config = CheckMdConfig(
+            rules={
+                "rule_1": RuleConfig(enabled=False),
+                "rule_2": RuleConfig(enabled=True),
+                "rule_3": RuleConfig(enabled=False),
+                "rule_4": RuleConfig(enabled=True),
+                "rule_5": RuleConfig(enabled=False),
+            }
+        )
+        assert config.is_rule_enabled("ADR-002-R1") is False, "ADR-002-R1 should map to rule_1"
+        assert config.is_rule_enabled("ADR-002-R2") is True, "ADR-002-R2 should map to rule_2"
+        assert config.is_rule_enabled("ADR-002-R3") is False, "ADR-002-R3 should map to rule_3"
+        assert config.is_rule_enabled("ADR-002-R4") is True, "ADR-002-R4 should map to rule_4"
+        assert config.is_rule_enabled("ADR-002-R5") is False, "ADR-002-R5 should map to rule_5"
+
+    def test_get_rule_severity_all_five_rules_short_keys(self) -> None:
+        """Should return configured severity for all five ADR-002 rules via short keys."""
+        config = CheckMdConfig(
+            rules={
+                "rule_1": RuleConfig(severity="error"),
+                "rule_2": RuleConfig(severity="warning"),
+                "rule_3": RuleConfig(severity="info"),
+                "rule_4": RuleConfig(severity="warning"),
+                "rule_5": RuleConfig(severity="info"),
+            }
+        )
+        assert config.get_rule_severity("ADR-002-R1") == "error"
+        assert config.get_rule_severity("ADR-002-R2") == "warning"
+        assert config.get_rule_severity("ADR-002-R3") == "info"
+        assert config.get_rule_severity("ADR-002-R4") == "warning"
+        assert config.get_rule_severity("ADR-002-R5") == "info"
+
+    def test_configure_rules_by_full_rule_id(self, tmp_path: Path) -> None:
+        """Should support configuring rules using full ADR-002-R* identifiers."""
+        config_path = tmp_path / ".check-md.yml"
+        config_path.write_text(
+            """
+rules:
+  ADR-002-R2:
+    enabled: false
+    severity: warning
+  ADR-002-R3: false
+  ADR-002-R5:
+    enabled: true
+    severity: info
+""",
+            encoding="utf-8",
+        )
+
+        config = CheckMdConfig.load(config_path)
+
+        assert config.is_rule_enabled("ADR-002-R2") is False
+        assert config.get_rule_severity("ADR-002-R2") == "warning"
+        assert config.is_rule_enabled("ADR-002-R3") is False
+        assert config.is_rule_enabled("ADR-002-R5") is True
+        assert config.get_rule_severity("ADR-002-R5") == "info"
+        assert config.is_rule_enabled("ADR-002-R1") is True
+        assert config.get_rule_severity("ADR-002-R1") == "error"
+
+    def test_load_empty_yaml_sections(self, tmp_path: Path) -> None:
+        """Should handle null/empty rules, scoring, and exclude sections without crashing."""
+        config_path = tmp_path / ".check-md.yml"
+        config_path.write_text(
+            """
+rules:
+scoring:
+exclude:
+""",
+            encoding="utf-8",
+        )
+
+        config = CheckMdConfig.load(config_path)
+
+        assert config.rules == {}
+        assert config.scoring.minimum_project_score == 80.0
+        assert config.scoring.minimum_module_score is None
+        assert config.exclude == []
+
+    def test_load_case_insensitive_severities(self, tmp_path: Path) -> None:
+        """Should normalize configured severities case-insensitively."""
+        config_path = tmp_path / ".check-md.yml"
+        config_path.write_text(
+            """
+rules:
+  rule_1:
+    severity: ERROR
+  rule_2:
+    severity: WARNING
+  rule_3:
+    severity: Info
+""",
+            encoding="utf-8",
+        )
+
+        config = CheckMdConfig.load(config_path)
+
+        assert config.get_rule_severity("ADR-002-R1") == "error"
+        assert config.get_rule_severity("ADR-002-R2") == "warning"
+        assert config.get_rule_severity("ADR-002-R3") == "info"
+
+    def test_load_invalid_severity_warns_and_falls_back_to_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Should warn on stderr and fall back to 'error' without discarding other settings."""
+        config_path = tmp_path / ".check-md.yml"
+        config_path.write_text(
+            """
+rules:
+  rule_2:
+    enabled: false
+    severity: critical
+  rule_3:
+    enabled: true
+    severity: warning
+scoring:
+  minimum_project_score: 92.5
+exclude:
+  - "build/**"
+""",
+            encoding="utf-8",
+        )
+
+        config = CheckMdConfig.load(config_path)
+        captured = capsys.readouterr()
+
+        assert (
+            "critical" in captured.err
+        ), "stderr warning should mention the invalid severity value"
+        assert "rule_2" in captured.err, "stderr warning should mention the affected rule key"
+        assert config.get_rule_severity("ADR-002-R2") == "error"
+        assert config.is_rule_enabled("ADR-002-R2") is False, "sibling enabled flag must be kept"
+        assert config.get_rule_severity("ADR-002-R3") == "warning", "other rules must be kept"
+        assert config.scoring.minimum_project_score == 92.5, "scoring section must be kept"
+        assert config.exclude == ["build/**"], "exclude section must be kept"
+
+    def test_load_float_scoring_thresholds(self, tmp_path: Path) -> None:
+        """Should preserve floating-point scoring thresholds and default to float 80.0."""
+        default_scoring = ScoringConfig()
+        assert default_scoring.minimum_project_score == 80.0
+        assert isinstance(default_scoring.minimum_project_score, float)
+        assert default_scoring.minimum_module_score is None
+
+        config_path = tmp_path / ".check-md.yml"
+        config_path.write_text(
+            """
+scoring:
+  minimum_project_score: 85.5
+  minimum_module_score: 72.25
+""",
+            encoding="utf-8",
+        )
+
+        config = CheckMdConfig.load(config_path)
+
+        assert config.scoring.minimum_project_score == 85.5
+        assert isinstance(config.scoring.minimum_project_score, float)
+        assert config.scoring.minimum_module_score == 72.25
+        assert isinstance(config.scoring.minimum_module_score, float)

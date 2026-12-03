@@ -18,7 +18,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from check_md.models import Severity, Violation
+from check_md.models import FileResult, Severity, Violation
 
 
 def test_violation_str_with_error_severity() -> None:
@@ -190,3 +190,59 @@ def test_violation_preserves_original_rule_id() -> None:
     # But str() should format it
     assert "[Rule 1]" in str(violation)
     assert "[ADR-002-R1]" not in str(violation)
+
+
+def test_severity_info_enum_value() -> None:
+    """Severity.INFO should exist with string value 'info'."""
+    assert Severity.INFO.value == "info"
+
+
+def test_violation_str_with_info_severity() -> None:
+    """Should format INFO violation correctly."""
+    violation = Violation(
+        rule_id="ADR-002-R3",
+        line_number=12,
+        severity=Severity.INFO,
+        message="Test info message",
+        context="Info context",
+    )
+
+    formatted = str(violation)
+
+    expected = (
+        "  Line 12: [Rule 3] INFO\n"
+        "    Test info message\n"
+        "    Context: Info context"
+    )
+    assert formatted == expected, f"Expected:\n{expected}\n\nActual:\n{formatted}"
+
+
+def test_file_result_info_count() -> None:
+    """FileResult should count ERROR, WARNING, and INFO violations separately."""
+    result = FileResult(
+        file_path="doc.md",
+        total_lines=20,
+        violations=[
+            Violation("ADR-002-R1", 1, Severity.ERROR, "Err", "ctx"),
+            Violation("ADR-002-R2", 5, Severity.WARNING, "Warn", "ctx"),
+            Violation("ADR-002-R3", 8, Severity.INFO, "Info 1", "ctx"),
+            Violation("ADR-002-R5", 12, Severity.INFO, "Info 2", "ctx"),
+        ],
+    )
+
+    assert result.error_count == 1
+    assert result.warning_count == 1
+    assert result.info_count == 2
+
+
+def test_file_result_info_count_zero_when_no_infos() -> None:
+    """FileResult.info_count should return 0 when no INFO violations exist."""
+    result = FileResult(
+        file_path="doc.md",
+        total_lines=10,
+        violations=[
+            Violation("ADR-002-R1", 1, Severity.ERROR, "Err", "ctx"),
+        ],
+    )
+
+    assert result.info_count == 0
