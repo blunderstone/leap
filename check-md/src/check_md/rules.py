@@ -387,6 +387,24 @@ class Rule2BlockSeparation(Rule):
         """Return True if line begins an unordered or ordered list item."""
         return bool(self.LIST_PATTERN.match(line) or self.ORDERED_LIST_PATTERN.match(line))
 
+    def _is_interrupting_block(self, line: str, is_indented: bool) -> bool:
+        """Return True if line starts a block construct that closes an open list.
+
+        ATX headings, horizontal rules, and column-0 code fences always close an
+        open list. Block quotes and tables close the list only when unindented,
+        allowing indented nested blocks inside loose list items.
+        """
+        if (
+            self.HEADING_PATTERN.match(line)
+            or self.HORIZONTAL_RULE_PATTERN.match(line)
+            or self.CODE_FENCE_PATTERN.match(line)
+        ):
+            return True
+
+        return not is_indented and bool(
+            self.BLOCKQUOTE_CONTINUATION_PATTERN.match(line) or self.TABLE_PATTERN.match(line)
+        )
+
     def _update_list_state(
         self, line: str, in_list: bool, saw_blank_in_list: bool
     ) -> tuple[bool, bool]:
@@ -418,21 +436,9 @@ class Rule2BlockSeparation(Rule):
         if not in_list:
             return (False, False)
 
-        is_indented = line[0] in (" ", "\t")
+        is_indented = line.startswith((" ", "\t"))
 
-        # Interrupting block constructs close an open list; indented nested blocks stay inside it.
-        if (
-            self.HEADING_PATTERN.match(line)
-            or self.HORIZONTAL_RULE_PATTERN.match(line)
-            or self.CODE_FENCE_PATTERN.match(line)
-            or (
-                not is_indented
-                and (
-                    self.BLOCKQUOTE_CONTINUATION_PATTERN.match(line)
-                    or self.TABLE_PATTERN.match(line)
-                )
-            )
-        ):
+        if self._is_interrupting_block(line, is_indented):
             return (False, False)
 
         # After a blank line, only indented content continues a loose list item.
