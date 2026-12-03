@@ -27,6 +27,7 @@ from check_md.rules import (
     Rule3HeadingIncrement,
     Rule4NestedCodeBlocks,
     Rule5LabelValueSequences,
+    RuleDollarMathCollision,
     get_all_rules,
 )
 
@@ -36,12 +37,13 @@ SEVERITY_VALUES = ["error", "warning", "info"]
 class TestRuleSeverity:
     """Tests that all five rules honor configurable severity and default to ERROR."""
 
-    def test_all_rules_default_to_error_severity(self) -> None:
-        """Every rule from get_all_rules() should default to Severity.ERROR."""
-        for rule in get_all_rules():
-            assert rule.severity == Severity.ERROR, (
-                f"{rule.rule_id} should default to Severity.ERROR"
-            )
+    def test_all_rules_default_severities(self) -> None:
+        """ADR-002 rules should default to ERROR and MD-MATH-001 should default to WARNING."""
+        rules_by_id = {rule.rule_id: rule for rule in get_all_rules()}
+        assert "MD-MATH-001" in rules_by_id
+        for rule_id, rule in rules_by_id.items():
+            expected = Severity.WARNING if rule_id == "MD-MATH-001" else Severity.ERROR
+            assert rule.severity == expected, f"{rule_id} should default to {expected}"
 
     @pytest.mark.parametrize("severity_value", SEVERITY_VALUES)
     def test_rule1_emits_configured_severity(self, severity_value: str) -> None:
@@ -135,6 +137,16 @@ class TestRuleSeverity:
         ]
 
         violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].severity == severity
+
+    @pytest.mark.parametrize("severity_value", SEVERITY_VALUES)
+    def test_math_rule_emits_configured_severity(self, severity_value: str) -> None:
+        """MD-MATH-001 should attach its configured severity to emitted violations."""
+        severity = Severity(severity_value)
+        rule = RuleDollarMathCollision(severity=severity)
+        violations = rule.check_file(["Total cost: $50 USD\n"])
 
         assert len(violations) == 1
         assert violations[0].severity == severity

@@ -418,3 +418,102 @@ scoring:
         assert isinstance(config.scoring.minimum_project_score, float)
         assert config.scoring.minimum_module_score == 72.25
         assert isinstance(config.scoring.minimum_module_score, float)
+
+    def test_math_rule_default_severity_is_warning_while_adr002_remains_error(self) -> None:
+        """MD-MATH-001 should default to 'warning' while ADR-002 rules keep 'error'."""
+        config = CheckMdConfig()
+
+        assert config.is_rule_enabled("MD-MATH-001") is True
+        assert config.get_rule_severity("MD-MATH-001") == "warning"
+        assert config.get_rule_options("MD-MATH-001") == {}
+        for idx in range(1, 6):
+            assert config.get_rule_severity(f"ADR-002-R{idx}") == "error"
+
+    def test_math_rule_config_via_alias_and_canonical_id(self, tmp_path: Path) -> None:
+        """Should resolve MD-MATH-001 via alias or canonical ID, including options."""
+        alias_cfg_path = tmp_path / "alias.yml"
+        alias_cfg_path.write_text(
+            """
+rules:
+  no-unescaped-dollar-math-collision:
+    enabled: true
+    severity: error
+    currency_detection: false
+    flavor_target: KaTeX
+""",
+            encoding="utf-8",
+        )
+        alias_cfg = CheckMdConfig.load(alias_cfg_path)
+        assert alias_cfg.is_rule_enabled("MD-MATH-001") is True
+        assert alias_cfg.get_rule_severity("MD-MATH-001") == "error"
+        assert alias_cfg.get_rule_options("MD-MATH-001") == {
+            "currency_detection": False,
+            "flavor_target": "katex",
+        }
+
+        id_cfg_path = tmp_path / "id.yml"
+        id_cfg_path.write_text(
+            """
+rules:
+  MD-MATH-001:
+    enabled: false
+    severity: info
+    currency_detection: true
+    flavor_target: commonmark
+""",
+            encoding="utf-8",
+        )
+        id_cfg = CheckMdConfig.load(id_cfg_path)
+        assert id_cfg.is_rule_enabled("MD-MATH-001") is False
+        assert id_cfg.get_rule_severity("MD-MATH-001") == "info"
+        assert id_cfg.get_rule_options("MD-MATH-001") == {
+            "currency_detection": True,
+            "flavor_target": "commonmark",
+        }
+
+    def test_math_rule_boolean_shorthand_and_omitted_severity(
+        self, tmp_path: Path
+    ) -> None:
+        """Boolean false disables MD-MATH-001; omitting severity keeps 'warning' default."""
+        bool_path = tmp_path / "bool.yml"
+        bool_path.write_text(
+            "rules:\n  no-unescaped-dollar-math-collision: false\n",
+            encoding="utf-8",
+        )
+        bool_cfg = CheckMdConfig.load(bool_path)
+        assert bool_cfg.is_rule_enabled("MD-MATH-001") is False
+        assert bool_cfg.get_rule_severity("MD-MATH-001") == "warning"
+
+        opts_path = tmp_path / "opts.yml"
+        opts_path.write_text(
+            "rules:\n  no-unescaped-dollar-math-collision:\n    currency_detection: false\n",
+            encoding="utf-8",
+        )
+        opts_cfg = CheckMdConfig.load(opts_path)
+        assert opts_cfg.is_rule_enabled("MD-MATH-001") is True
+        assert opts_cfg.get_rule_severity("MD-MATH-001") == "warning"
+        assert opts_cfg.get_rule_options("MD-MATH-001") == {"currency_detection": False}
+
+    def test_math_rule_invalid_flavor_and_severity_warn_and_fallback(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Invalid flavor_target and severity should warn on stderr and fall back cleanly."""
+        cfg_path = tmp_path / ".check-md.yml"
+        cfg_path.write_text(
+            """
+rules:
+  no-unescaped-dollar-math-collision:
+    enabled: true
+    severity: bogus
+    flavor_target: latex-invalid
+""",
+            encoding="utf-8",
+        )
+        config = CheckMdConfig.load(cfg_path)
+        captured = capsys.readouterr()
+
+        assert "bogus" in captured.err
+        assert "latex-invalid" in captured.err
+        assert config.get_rule_severity("MD-MATH-001") == "warning"
+        assert config.get_rule_options("MD-MATH-001")["flavor_target"] == "github"
+
