@@ -242,7 +242,7 @@ assert_contains "source is remote" "$out" "PREFIX_SOURCE=remote"
 echo "Test 10: wrapper runs shared canonical script against the outer repo"
 r=$(make_shared_repo myservice "https://github.com/example-org/myservice.git")
 out=$("$r/utils/qmd/qmd-config" --dry-run)
-rp="$(cd "$r" && pwd -P)"
+rp="$(git -C "$r" rev-parse --show-toplevel)"
 assert_contains "wrapper yields outer repo prefix" "$out" "PREFIX=myservice"
 assert_contains "source is remote (not submodule)" "$out" "PREFIX_SOURCE=remote"
 assert_absent  "prefix is NOT the leap submodule" "$out" "PREFIX=leap"
@@ -374,7 +374,7 @@ MOCK_EOF
 chmod +x "$MOCK_MSYS_BIN/qmd"
 
 r_msys=$(make_repo msys-scope-repo "https://github.com/example-org/msys-scope.git")
-r_msys_real="$(cd "$r_msys" && pwd -P)"
+r_msys_real="$(git -C "$r_msys" rev-parse --show-toplevel)"
 set +e
 out_msys=$(
   unset MSYS2_ARG_CONV_EXCL
