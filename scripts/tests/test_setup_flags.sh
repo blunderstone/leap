@@ -16,6 +16,16 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/assert.sh"
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
 
+# Ensure check-md is stubbed so tests stay hermetic on runners without check-md preinstalled
+MOCK_BIN="$TEMP_DIR/mock-bin"
+mkdir -p "$MOCK_BIN"
+cat > "$MOCK_BIN/check-md" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$MOCK_BIN/check-md"
+export PATH="$MOCK_BIN:$PATH"
+
 echo "Created temp workspace at $TEMP_DIR"
 
 cd "$TEMP_DIR"

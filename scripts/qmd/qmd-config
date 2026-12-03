@@ -480,7 +480,8 @@ remove_schedule() {
       echo "  ✓ daily refresh removed"
       ;;
     cron)
-      crontab -l 2>/dev/null | grep -v 'qmd-refresh' | crontab -
+      # Guard against empty crontab or removing the only entry, where grep -v exits 1 under pipefail.
+      ((crontab -l 2>/dev/null || true) | grep -v 'qmd-refresh' || true) | crontab -
       echo "  ✓ daily refresh removed from your crontab"
       ;;
     schtasks)
@@ -565,7 +566,11 @@ if [ "$UNINSTALL" = true ]; then
     
     # 2. Remove scheduled refresh job
     echo "Removing scheduled refresh job..."
-    remove_schedule
+    if schedule_installed; then
+      remove_schedule
+    else
+      echo "  - none installed (nothing to remove)"
+    fi
     
     # 3. Clean up git pre-commit hook
     echo "Removing pre-commit hook..."
