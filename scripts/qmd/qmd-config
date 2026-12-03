@@ -348,7 +348,7 @@ QMD_PLATFORM="${QMD_PLATFORM:-$(uname -s)}"
 resolve_qmd_binary() {
   local qmd_bin
   qmd_bin="$(command -v qmd 2>/dev/null || true)"
-  if [ -z "$qmd_bin" ] || [ ! -x "$qmd_bin" ]; then
+  if [ -z "$qmd_bin" ] || [ ! -f "$qmd_bin" ] || [ ! -x "$qmd_bin" ]; then
     return 1
   fi
   case "$qmd_bin" in
@@ -359,8 +359,8 @@ resolve_qmd_binary() {
 
 # Resolve file and directory symlinks portably (Bash 3.2 / macOS without readlink -f).
 resolve_physical_path() {
-  local target="$1" dir base link hops=0
-  while [ -L "$target" ] && [ "$hops" -lt 20 ]; do
+  local target="$1" dir base link hops=0 max_hops=20
+  while [ -L "$target" ] && [ "$hops" -lt "$max_hops" ]; do
     dir="$(cd "$(dirname "$target")" 2>/dev/null && pwd -P)" || break
     link="$(readlink "$target" 2>/dev/null)" || break
     case "$link" in
@@ -378,6 +378,7 @@ resolve_physical_path() {
 # TCC-protected user directory where launchd agents fail with Operation not permitted.
 is_tcc_protected_path() {
   local candidate="$1" physical home_real base sub
+  [ -n "${HOME:-}" ] || return 1
   physical="$(resolve_physical_path "$candidate")"
   home_real="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
 
@@ -404,16 +405,21 @@ launchd_job_state() {
 
 # Return the Status column from launchctl list for SCHEDULE_LABEL, or empty if absent.
 launchd_last_exit_status() {
-  launchctl list 2>/dev/null | awk -v label="$SCHEDULE_LABEL" '
-    $3 == label { print $2; exit }
-  '
+  local state pid="" status=""
+  state="$(launchd_job_state)"
+  [ -n "$state" ] || return 0
+  read -r pid status <<EOF
+$state
+EOF
+  printf '%s' "$status"
 }
 
 # Kickstart the newly loaded LaunchAgent and verify its exit status so failures
 # (e.g. macOS TCC exit 126 or missing model weights) warn clearly instead of
 # printing a false success checkmark. Always returns 0 (non-fatal).
 verify_launchd_schedule() {
-  local uid ks_out ks_rc=0 state="" pid="" status="" attempt=0
+  local uid ks_out ks_rc=0 state="" pid="" status=""
+  local attempt=0 max_attempts=25 poll_interval="0.2"
   uid="$(id -u)"
 
   set +e
@@ -422,7 +428,7 @@ verify_launchd_schedule() {
   set -e
 
   # Poll briefly while the job is actively running (PID != "-").
-  while [ "$attempt" -lt 25 ]; do
+  while [ "$attempt" -lt "$max_attempts" ]; do
     state="$(launchd_job_state)"
     pid=""
     status=""
@@ -434,10 +440,12 @@ EOF
     if [ -z "$pid" ] || [ "$pid" = "-" ]; then
       break
     fi
-    sleep 0.2
+    sleep "$poll_interval"
     attempt=$((attempt + 1))
   done
 
+  # Report kickstart failure only when launchctl list has not already captured a
+  # specific non-zero job exit status (which gives a more actionable diagnostic below).
   if [ "$ks_rc" -ne 0 ] && { [ -z "$status" ] || [ "$status" = "-" ] || [ "$status" = "0" ]; }; then
     echo "  Warning: loaded $LAUNCH_AGENT, but verification (launchctl kickstart) failed${ks_out:+: $ks_out}" >&2
     echo "           Check $REFRESH_LOG after the next scheduled run." >&2
@@ -481,15 +489,31 @@ EOF
   return 0
 }
 
-# Filter out any existing QMD scheduled entries (current label, legacy qmd-refresh,
-# or prior qmd embed lines) while preserving all unrelated crontab entries.
-cron_filter_out_qmd() {
-  awk -v label="# ${SCHEDULE_LABEL}" '
-    index($0, label) > 0 { next }
-    index($0, "qmd-refresh") > 0 { next }
-    /(^|[[:space:]\/"'\''])qmd["'\'']?[[:space:]]+embed([[:space:]]|$)/ { next }
-    { print }
+# Single source of truth for identifying QMD crontab lines (current label,
+# legacy qmd-refresh, or prior qmd embed entries).
+# Mode: "filter" (print non-QMD lines), "has" (exit 0 if any match, 1 otherwise).
+cron_awk_qmd() {
+  local mode="$1"
+  awk -v label="# ${SCHEDULE_LABEL}" -v mode="$mode" '
+    {
+      is_qmd = (index($0, label) > 0) ||
+               (index($0, "qmd-refresh") > 0) ||
+               ($0 ~ /(^|[[:space:]\/"'\''])qmd["'\'']?[[:space:]]+embed([[:space:]]|$)/)
+      if (mode == "filter") {
+        if (!is_qmd) print
+      } else if (mode == "has") {
+        if (is_qmd) { found = 1; exit }
+      }
+    }
+    END {
+      if (mode == "has") exit(found ? 0 : 1)
+    }
   '
+}
+
+# Filter out any existing QMD scheduled entries while preserving unrelated lines.
+cron_filter_out_qmd() {
+  cron_awk_qmd "filter"
 }
 
 # Return 0 if the user crontab contains a QMD scheduled entry (new or legacy).
@@ -497,12 +521,7 @@ cron_has_qmd_entry() {
   local current
   current="$(crontab -l 2>/dev/null || true)"
   [ -n "$current" ] || return 1
-  printf '%s\n' "$current" | awk -v label="# ${SCHEDULE_LABEL}" '
-    index($0, label) > 0 { found = 1; exit }
-    index($0, "qmd-refresh") > 0 { found = 1; exit }
-    /(^|[[:space:]\/"'\''])qmd["'\'']?[[:space:]]+embed([[:space:]]|$)/ { found = 1; exit }
-    END { exit(found ? 0 : 1) }
-  '
+  printf '%s\n' "$current" | cron_awk_qmd "has"
 }
 
 # Resolve the Windows path to Git Bash (bash.exe) dynamically from the active

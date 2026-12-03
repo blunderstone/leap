@@ -453,7 +453,6 @@ git -C "$r_win" remote add origin "https://github.com/example-org/win-app.git"
 : > "$r_win/kb/adr/adr-001__x.md"
 cp "$SCRIPT" "$r_win/utils/qmd/qmd-config"
 chmod +x "$r_win/utils/qmd/qmd-config"
-r_win_script_dir="$(cd "$r_win/utils/qmd" && pwd)"
 
 run_win_config() { # query_rc create_rc delete_rc [qmd-config args...]
   local q_rc="$1" c_rc="$2" d_rc="$3"
