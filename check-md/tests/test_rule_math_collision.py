@@ -116,7 +116,7 @@ class TestPatternBCurrencyDetection:
         assert violations[0].rule_id == "MD-MATH-001"
 
     def test_currency_detection_disabled_ignores_balanced_currency_pair(self) -> None:
-        """Disabling currency_detection skips Pattern B when $ delimiters are balanced without '&'."""
+        """Disabling currency_detection skips Pattern B when balanced without '&'."""
         rule = RuleDollarMathCollision(currency_detection=False)
         lines = ["Prices range from $10 to $20 depending on region."]
         violations = rule.check_file(lines)
