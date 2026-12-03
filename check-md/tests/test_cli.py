@@ -671,3 +671,173 @@ class TestCliVersion:
         from check_md import __version__
         assert f"check-md {__version__}" in result.stdout
 
+
+class TestCliHardWrappedLists:
+    """End-to-end CLI tests for hard-wrapped list handling (#64)."""
+
+    @pytest.mark.parametrize(
+        ("wrapped_content", "unwrapped_content"),
+        [
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item that wraps onto\n"
+                "  a second line.\n"
+                "- Second item that also wraps onto\n"
+                "  another continuation line.\n",
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item that wraps onto a second line.\n"
+                "- Second item that also wraps onto another continuation line.\n",
+                id="unordered_wrapped_vs_unwrapped",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "1. First ordered item that wraps onto\n"
+                "   a second line.\n"
+                "2. Second ordered item that also wraps onto\n"
+                "   another continuation line.\n",
+                "# Title\n\nIntro paragraph.\n\n"
+                "1. First ordered item that wraps onto a second line.\n"
+                "2. Second ordered item that also wraps onto another continuation line.\n",
+                id="ordered_wrapped_vs_unwrapped",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item with a lazy\n"
+                "unindented continuation line.\n"
+                "- Second item.\n",
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item with a lazy unindented continuation line.\n"
+                "- Second item.\n",
+                id="lazy_continuation_wrapped_vs_unwrapped",
+            ),
+        ],
+    )
+    def test_wrapped_and_unwrapped_lists_both_pass_cli(
+        self, tmp_path: Path, wrapped_content: str, unwrapped_content: str
+    ) -> None:
+        """Both t-wrapped.md and t-unwrapped.md must exit 0 with no violations."""
+        wrapped_file = tmp_path / "t-wrapped.md"
+        unwrapped_file = tmp_path / "t-unwrapped.md"
+        wrapped_file.write_text(wrapped_content, encoding="utf-8")
+        unwrapped_file.write_text(unwrapped_content, encoding="utf-8")
+
+        wrapped_result = runner.invoke(app, [str(wrapped_file)])
+        assert wrapped_result.exit_code == 0, (
+            f"Expected exit 0 for t-wrapped.md, got {wrapped_result.exit_code}:\n"
+            f"{wrapped_result.stdout}"
+        )
+        assert "No violations found" in wrapped_result.stdout
+
+        unwrapped_result = runner.invoke(app, [str(unwrapped_file)])
+        assert unwrapped_result.exit_code == 0, (
+            f"Expected exit 0 for t-unwrapped.md, got {unwrapped_result.exit_code}:\n"
+            f"{unwrapped_result.stdout}"
+        )
+        assert "No violations found" in unwrapped_result.stdout
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item that wraps onto\n"
+                "  a second line.\n"
+                "- Second item.\n",
+                id="unordered_wrapped",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "1. First ordered item that wraps onto\n"
+                "   a second line.\n"
+                "2. Second ordered item.\n",
+                id="ordered_wrapped",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item with a lazy\n"
+                "unindented continuation line.\n"
+                "- Second item.\n",
+                id="lazy_continuation",
+            ),
+        ],
+    )
+    def test_fix_and_dry_run_do_not_mutate_valid_wrapped_lists(
+        self, tmp_path: Path, content: str
+    ) -> None:
+        """--fix --dry-run and --fix must propose zero edits and leave valid wrapped lists exact."""
+        wrapped_file = tmp_path / "t-wrapped.md"
+        wrapped_file.write_bytes(content.encode("utf-8"))
+        original_bytes = wrapped_file.read_bytes()
+
+        dry_run = runner.invoke(app, [str(wrapped_file), "--fix", "--dry-run"])
+        assert dry_run.exit_code == 0, (
+            f"Expected exit 0 for --fix --dry-run, got {dry_run.exit_code}:\n{dry_run.stdout}"
+        )
+        assert "0 files would be modified (dry run)" in dry_run.stdout
+        assert "add blank line" not in dry_run.stdout.lower()
+        assert wrapped_file.read_bytes() == original_bytes
+
+        apply_fix = runner.invoke(app, [str(wrapped_file), "--fix"])
+        assert apply_fix.exit_code == 0, (
+            f"Expected exit 0 for --fix, got {apply_fix.exit_code}:\n{apply_fix.stdout}"
+        )
+        assert wrapped_file.read_bytes() == original_bytes
+
+    @pytest.mark.parametrize(
+        ("input_content", "expected_content", "expected_message"),
+        [
+            pytest.param(
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "- First item that wraps onto\n"
+                "  a second line.\n"
+                "- Second item.\n",
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "\n"
+                "- First item that wraps onto\n"
+                "  a second line.\n"
+                "- Second item.\n",
+                "Missing blank line before unordered list",
+                id="unordered_list_after_paragraph",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "1. First ordered item that wraps onto\n"
+                "   a second line.\n"
+                "2. Second ordered item.\n",
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "\n"
+                "1. First ordered item that wraps onto\n"
+                "   a second line.\n"
+                "2. Second ordered item.\n",
+                "Missing blank line before ordered list",
+                id="ordered_list_after_paragraph",
+            ),
+        ],
+    )
+    def test_cli_flags_and_fixes_only_list_opening_violation(
+        self,
+        tmp_path: Path,
+        input_content: str,
+        expected_content: str,
+        expected_message: str,
+    ) -> None:
+        """Paragraph followed directly by a wrapped list exits 1 and --fix fixes only item 1."""
+        md_file = tmp_path / "missing_blank.md"
+        md_file.write_text(input_content, encoding="utf-8")
+
+        check_result = runner.invoke(app, [str(md_file)])
+        assert check_result.exit_code == 1
+        assert f"{md_file}:4: {expected_message} [Rule 2]" in check_result.stdout
+        assert f"{md_file}:6:" not in check_result.stdout
+        assert "1 violations in 1 files" in check_result.stdout
+
+        fix_result = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_result.exit_code == 0, (
+            f"Expected exit 0 after --fix, got {fix_result.exit_code}:\n{fix_result.stdout}"
+        )
+        assert md_file.read_text(encoding="utf-8") == expected_content
+
+        recheck_result = runner.invoke(app, [str(md_file)])
+        assert recheck_result.exit_code == 0
+        assert "No violations found" in recheck_result.stdout
+
