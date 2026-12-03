@@ -130,10 +130,10 @@ This plan implements `MD-DATE-001` (`iso-date-format`) for automated ISO 8601 (`
 
 ### Success Criteria
 
-- [ ] `fix_violation()` safely and idempotently converts unambiguous natural-language and numeric dates to `YYYY-MM-DD`, preserving label syntax, trailing `<br>`, and line endings.
-- [ ] Ambiguous numeric dates, incomplete/annotated dates, and invalid calendar dates are left unmodified (`auto_fixable=False`) with clear manual-correction hints.
-- [ ] `FileFixer` converges cleanly in both `CONSERVATIVE` and `AGGRESSIVE` modes on files with ambiguous dates (alone or mixed with fixable violations), while preserving `RuntimeError` detection for broken `auto_fixable=True` rules.
-- [ ] All Phase 2 tests pass with 90%+ coverage.
+- [x] `fix_violation()` safely and idempotently converts unambiguous natural-language and numeric dates to `YYYY-MM-DD`, preserving label syntax, trailing `<br>`, and line endings.
+- [x] Ambiguous numeric dates, incomplete/annotated dates, and invalid calendar dates are left unmodified (`auto_fixable=False`) with clear manual-correction hints.
+- [x] `FileFixer` converges cleanly in both `CONSERVATIVE` and `AGGRESSIVE` modes on files with ambiguous dates (alone or mixed with fixable violations), while preserving `RuntimeError` detection for broken `auto_fixable=True` rules.
+- [x] All Phase 2 tests pass with 90%+ coverage.
 
 ### Explicitly Deferred
 
