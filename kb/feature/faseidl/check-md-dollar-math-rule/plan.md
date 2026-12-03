@@ -68,10 +68,10 @@ This plan implements rule `MD-MATH-001` (`no-unescaped-dollar-math-collision`) a
 
 ### Success Criteria
 
-- [ ] `RuleDollarMathCollision` (`MD-MATH-001`) accurately detects Pattern A, Pattern B (`currency_detection`), and Pattern C across prose, lists, headings, blockquotes, and tables.
-- [ ] Fenced code blocks, indented code blocks, single/multi-backtick inline code spans, raw HTML/`<script>`/`<style>` regions, display math (`$$...$$`), escaped `\$`, and legitimate inline LaTeX math (`$E = mc^2$`, `$O(1)$`, `$\alpha + \beta$`) produce zero false positives.
-- [ ] `flavor_target` (`commonmark`, `github`, `katex`, `intellij`) and `currency_detection` options behave as specified.
-- [ ] Phase 1 unit tests pass and coverage on new detection code meets or exceeds 90%.
+- [x] `RuleDollarMathCollision` (`MD-MATH-001`) accurately detects Pattern A, Pattern B (`currency_detection`), and Pattern C across prose, lists, headings, blockquotes, and tables.
+- [x] Fenced code blocks, indented code blocks, single/multi-backtick inline code spans, raw HTML/`<script>`/`<style>` regions, display math (`$$...$$`), escaped `\$`, and legitimate inline LaTeX math (`$E = mc^2$`, `$O(1)$`, `$\alpha + \beta$`) produce zero false positives.
+- [x] `flavor_target` (`commonmark`, `github`, `katex`, `intellij`) and `currency_detection` options behave as specified.
+- [x] Phase 1 unit tests pass and coverage on new detection code meets or exceeds 90%.
 
 ### Explicitly Deferred
 
