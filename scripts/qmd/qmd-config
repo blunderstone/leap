@@ -297,7 +297,10 @@ emit_context() { # uri text
       fi
     fi
 
-    qmd context add "$uri" "$text"
+    # Scope MSYS2_ARG_CONV_EXCL strictly to qmd context add so Git Bash / MSYS2
+    # passes literal "/" (and qmd:// URIs) verbatim without disabling POSIX-to-Windows
+    # path conversion for filesystem paths in qmd collection add or node.
+    MSYS2_ARG_CONV_EXCL='*' qmd context add "$uri" "$text"
   fi
 }
 
@@ -335,10 +338,40 @@ remove_collection() { # name
 # machine.
 #======================================================================
 
-SCHEDULE_LABEL="local.qmd.refresh"
+SCHEDULE_LABEL="${QMD_SCHEDULE_LABEL:-local.qmd.refresh}"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/${SCHEDULE_LABEL}.plist"
 REFRESH_SCRIPT="$SCRIPT_DIR/qmd-refresh"
 QMD_PLATFORM="${QMD_PLATFORM:-$(uname -s)}"
+
+# Resolve the Windows path to Git Bash (bash.exe) dynamically from the active
+# MSYS2/Git Bash environment so Task Scheduler invokes qmd-refresh via bash.exe -lc
+# regardless of where Git for Windows is installed.
+resolve_windows_bash() {
+  local bash_bin
+  bash_bin="$(command -v bash 2>/dev/null || printf '%s' "${BASH:-bash}")"
+  if command -v cygpath &>/dev/null; then
+    # Prefer Git for Windows' top-level launcher (<GitRoot>\bin\bash.exe) when present.
+    local win_root
+    win_root="$(cygpath -w / 2>/dev/null || true)"
+    win_root="${win_root%\\}"
+    if [ -n "$win_root" ]; then
+      local posix_git_bash
+      posix_git_bash="$(cygpath -u "${win_root}\\bin\\bash.exe" 2>/dev/null || true)"
+      if [ -n "$posix_git_bash" ] && [ -f "$posix_git_bash" ]; then
+        printf '%s\\bin\\bash.exe' "$win_root"
+        return 0
+      fi
+    fi
+    local win_bash
+    win_bash="$(cygpath -w "$bash_bin" 2>/dev/null || printf '%s' "$bash_bin")"
+    case "$win_bash" in
+      *.exe|*.EXE) printf '%s' "$win_bash" ;;
+      *) printf '%s.exe' "$win_bash" ;;
+    esac
+    return 0
+  fi
+  printf '%s' "$bash_bin"
+}
 
 schedule_mechanism() {
   case "$QMD_PLATFORM" in
@@ -353,7 +386,7 @@ schedule_installed() {
   case "$(schedule_mechanism)" in
     launchd) [ -f "$LAUNCH_AGENT" ] ;;
     cron) crontab -l 2>/dev/null | grep -q 'qmd-refresh' ;;
-    schtasks) schtasks /query /tn "$SCHEDULE_LABEL" &>/dev/null ;;
+    schtasks) MSYS2_ARG_CONV_EXCL='*' schtasks /query /tn "$SCHEDULE_LABEL" &>/dev/null ;;
     *) return 1 ;;
   esac
 }
@@ -418,14 +451,22 @@ PLIST
       echo "  ✓ daily refresh installed (06:00) in your crontab"
       ;;
     schtasks)
-      local win_refresh_script="$REFRESH_SCRIPT"
-      if command -v cygpath &>/dev/null; then
-        win_refresh_script="$(cygpath -w "$REFRESH_SCRIPT")"
-      fi
-      if schtasks /create /tn "$SCHEDULE_LABEL" /tr "powershell.exe -WindowStyle Hidden -Command \"& { & '${win_refresh_script}' --quiet }\"" /sc daily /st 06:00 /f &>/dev/null; then
+      # Invoke qmd-refresh through Git Bash (bash.exe -lc) rather than PowerShell:
+      # qmd-refresh is an extensionless bash script, which PowerShell passes to
+      # Windows ShellExecute (triggering an invisible app picker). Scope
+      # MSYS2_ARG_CONV_EXCL='*' so Git Bash does not rewrite schtasks slash flags.
+      local win_bash escaped_refresh task_cmd sch_out sch_rc=0
+      win_bash="$(resolve_windows_bash)"
+      escaped_refresh="$(printf '%s' "$REFRESH_SCRIPT" | sed "s/'/'\\\\''/g")"
+      task_cmd="\"${win_bash}\" -lc \"'${escaped_refresh}' --quiet\""
+      set +e
+      sch_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /create /tn "$SCHEDULE_LABEL" /tr "$task_cmd" /sc daily /st 06:00 /f 2>&1)"
+      sch_rc=$?
+      set -e
+      if [ "$sch_rc" -eq 0 ]; then
         echo "  ✓ daily refresh installed (06:00) in Windows Task Scheduler"
       else
-        echo "  Warning: failed to install Windows scheduled task" >&2
+        echo "  Warning: failed to install Windows scheduled task${sch_out:+: $sch_out}" >&2
       fi
       ;;
   esac
@@ -443,8 +484,15 @@ remove_schedule() {
       echo "  ✓ daily refresh removed from your crontab"
       ;;
     schtasks)
-      if schtasks /delete /tn "$SCHEDULE_LABEL" /f &>/dev/null; then
+      local sch_out sch_rc=0
+      set +e
+      sch_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /delete /tn "$SCHEDULE_LABEL" /f 2>&1)"
+      sch_rc=$?
+      set -e
+      if [ "$sch_rc" -eq 0 ]; then
         echo "  ✓ daily refresh removed from Windows Task Scheduler"
+      else
+        echo "  Warning: failed to remove Windows scheduled task${sch_out:+: $sch_out}" >&2
       fi
       ;;
   esac

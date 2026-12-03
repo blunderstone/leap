@@ -73,7 +73,14 @@ run_bounded() { # seconds logfile command...
 # Refresh the index
 #======================================================================
 
-LOG="$(mktemp -t qmd-precommit 2>/dev/null)" || exit 0
+# Use an explicit XXXXXX template for portability across BSD mktemp (macOS) and
+# GNU mktemp (Linux and Windows Git Bash, which rejects 'mktemp -t prefix' without XXXXXX).
+tmp_dir="${TMPDIR:-/tmp}"
+tmp_dir="${tmp_dir%/}"
+LOG="$(mktemp "${tmp_dir:-/tmp}/qmd-precommit.XXXXXX" 2>/dev/null || mktemp "/tmp/qmd-precommit.XXXXXX" 2>/dev/null)" || {
+  echo "qmd: failed to create temporary log file; skipping index update." >&2
+  exit 0
+}
 
 echo "qmd: updating index..."
 
