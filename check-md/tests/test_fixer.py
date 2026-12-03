@@ -406,6 +406,130 @@ class TestRule2Fixes:
         finally:
             temp_path.unlink()
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item that wraps onto\n"
+                "  a second line.\n"
+                "- Second item that also wraps onto\n"
+                "  another continuation line.\n",
+                id="hard_wrapped_unordered_list",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "1. First ordered item that wraps onto\n"
+                "   a second line.\n"
+                "2. Second ordered item that also wraps onto\n"
+                "   another continuation line.\n",
+                id="hard_wrapped_ordered_list",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "- First item with a lazy\n"
+                "unindented continuation line.\n"
+                "- Second item.\n",
+                id="lazy_continuation_unordered_list",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph.\n\n"
+                "1. First ordered item with a lazy\n"
+                "unindented continuation line.\n"
+                "2. Second ordered item.\n",
+                id="lazy_continuation_ordered_list",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("strategy_name", ["conservative", "aggressive"])
+    def test_fix_leaves_valid_hard_wrapped_lists_untouched(
+        self, tmp_path: Path, content: str, strategy_name: str
+    ) -> None:
+        """Valid hard-wrapped tight lists must produce zero previews and zero file mutations."""
+        from check_md.rules import FixStrategy
+
+        strategy = FixStrategy(strategy_name)
+        fixer = FileFixer(strategy=strategy)
+        checker = MarkdownChecker()
+
+        md_file = tmp_path / "wrapped.md"
+        md_file.write_bytes(content.encode("utf-8"))
+        original_bytes = md_file.read_bytes()
+
+        result = checker.check_file(md_file)
+        assert result.violations == [], f"Expected 0 violations, got: {result.violations}"
+
+        previews = fixer.preview_fixes(md_file, result)
+        assert previews == [], f"Expected empty previews, got: {previews}"
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count == 0, f"Expected 0 fixes applied, got {fixed_count}"
+        assert md_file.read_bytes() == original_bytes, "Valid wrapped list file was mutated"
+
+    @pytest.mark.parametrize(
+        ("input_content", "expected_content"),
+        [
+            pytest.param(
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "- First item that wraps onto\n"
+                "  a second line.\n"
+                "- Second item that also wraps onto\n"
+                "  another continuation line.\n",
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "\n"
+                "- First item that wraps onto\n"
+                "  a second line.\n"
+                "- Second item that also wraps onto\n"
+                "  another continuation line.\n",
+                id="unordered_wrapped_list_after_paragraph",
+            ),
+            pytest.param(
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "1. First ordered item that wraps onto\n"
+                "   a second line.\n"
+                "2. Second ordered item that also wraps onto\n"
+                "   another continuation line.\n",
+                "# Title\n\nIntro paragraph without blank line:\n"
+                "\n"
+                "1. First ordered item that wraps onto\n"
+                "   a second line.\n"
+                "2. Second ordered item that also wraps onto\n"
+                "   another continuation line.\n",
+                id="ordered_wrapped_list_after_paragraph",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("strategy_name", ["conservative", "aggressive"])
+    def test_fix_inserts_blank_line_only_before_first_item_of_wrapped_list(
+        self, tmp_path: Path, input_content: str, expected_content: str, strategy_name: str
+    ) -> None:
+        """Fixing a wrapped list missing a leading blank line must keep the list tight."""
+        from check_md.rules import FixStrategy
+
+        strategy = FixStrategy(strategy_name)
+        fixer = FileFixer(strategy=strategy)
+        checker = MarkdownChecker()
+
+        md_file = tmp_path / "missing_blank.md"
+        md_file.write_text(input_content, encoding="utf-8")
+
+        result = checker.check_file(md_file)
+        assert len(result.violations) == 1, f"Expected 1 violation, got: {result.violations}"
+        assert result.violations[0].line_number == 4
+
+        previews = fixer.preview_fixes(md_file, result)
+        assert len(previews) == 1, f"Expected 1 preview, got: {previews}"
+        assert "Line 4:" in previews[0]
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count == 1, f"Expected 1 fix applied, got {fixed_count}"
+        assert md_file.read_text(encoding="utf-8") == expected_content
+
+        result_after = checker.check_file(md_file)
+        assert result_after.violations == [], (
+            f"Expected 0 violations after fix, got: {result_after.violations}"
+        )
+
 
 class TestRule4Fixes:
     """Tests for Rule 4 (Nested Code Blocks) fixes."""
