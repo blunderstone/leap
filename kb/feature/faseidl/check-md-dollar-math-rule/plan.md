@@ -39,7 +39,7 @@ This plan implements rule `MD-MATH-001` (`no-unescaped-dollar-math-collision`) a
   - **Pattern B (Currency Patterns):** Single and multiple currency tokens (`$10`, `$1/mo`, `$99.99`, `$1,250.00`, `$50k`), verifying `currency_detection=False` disables Pattern B while keeping Pattern A and Pattern C active.
   - **Pattern C (Unbalanced Delimiters):** Odd unescaped `$` count in a single-line paragraph, multi-line paragraph, bullet/numbered list item, and table row; verify balanced pairs across lines in the same paragraph do not trigger Pattern C.
   - **Legitimate Math & Escapes (Must Pass):** Inline math (`$E = mc^2$`, `$O(1)$`, `$\alpha + \beta$`, `$x_1 + x_2 = y$`), single-line and multi-line display math (`$$x^2 + y^2 = z^2$$`), already-escaped `\$1/mo & \$10/yr`, backslash parity (`\\$10` flagged as unescaped vs `\\\$10` ignored as escaped).
-  - **Ignored Environments (Must Pass):** Backtick and tilde fenced code blocks (including 4-backtick nested blocks), 4-space/tab indented code blocks (versus indented list continuations that ARE prose), single- and multi-backtick inline code spans (`` `$10` ``, `` ``$1 & $2`` ``), inline and multi-line `<script>`/`<style>`/raw HTML tags and HTML comments.
+  - **Ignored Environments (Must Pass):** Backtick and tilde fenced code blocks (including 4-backtick nested blocks), 4-space/tab indented code blocks (versus indented list continuations that ARE prose), single- and multi-backtick inline code spans (`` `$10` ``, ``` ``$1 & $2`` ```), inline and multi-line `<script>`/`<style>`/raw HTML tags and HTML comments.
   - **Dialect Targets & Severity:** `flavor_target="commonmark"` produces zero violations; `"github"`, `"katex"`, and `"intellij"` enforce their documented sensitivities (including space-padded `$ 10 $` / punctuation-adjacent pairs under `"katex"`/`"intellij"`); rule defaults to `Severity.WARNING` and honors explicit `Severity.ERROR` / `Severity.INFO`.
   - Run `pytest check-md/tests/test_rule_math_collision.py` to confirm failure (RED).
 - **TDD GREEN — Implement `RuleDollarMathCollision` in `check-md/src/check_md/rules.py`:**
@@ -201,11 +201,11 @@ This plan implements rule `MD-MATH-001` (`no-unescaped-dollar-math-collision`) a
 
 ### Success Criteria
 
-- [ ] `.check-md.yml` configures `no-unescaped-dollar-math-collision` and `MD-MATH-001` (`enabled`, `severity` defaulting to `warning`, `currency_detection`, `flavor_target`) with graceful validation and fallback on invalid values.
-- [ ] `RuleDollarMathCollision` is registered in `get_all_rules()` and works end-to-end across checking, `--fix`, `--fix --dry-run`, `--fix-strategy aggressive`, `--report`, ignore comments, and `text`/`json`/`github` output formats.
-- [ ] `ADR-002-R1`..`ADR-002-R5` retain their `Severity.ERROR` default and 100% backward-compatible behavior.
-- [ ] `check-md/README.md` documents `MD-MATH-001` and its `.check-md.yml` options accurately.
-- [ ] Code coverage meets or exceeds 90%, and `scripts/run-all-checks.sh` (including repo-wide `check-md`) passes with zero failures.
+- [x] `.check-md.yml` configures `no-unescaped-dollar-math-collision` and `MD-MATH-001` (`enabled`, `severity` defaulting to `warning`, `currency_detection`, `flavor_target`) with graceful validation and fallback on invalid values.
+- [x] `RuleDollarMathCollision` is registered in `get_all_rules()` and works end-to-end across checking, `--fix`, `--fix --dry-run`, `--fix-strategy aggressive`, `--report`, ignore comments, and `text`/`json`/`github` output formats.
+- [x] `ADR-002-R1`..`ADR-002-R5` retain their `Severity.ERROR` default and 100% backward-compatible behavior.
+- [x] `check-md/README.md` documents `MD-MATH-001` and its `.check-md.yml` options accurately.
+- [x] Code coverage meets or exceeds 90%, and `scripts/run-all-checks.sh` (including repo-wide `check-md`) passes with zero failures.
 
 ### Explicitly Deferred
 
