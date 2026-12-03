@@ -105,14 +105,14 @@ Applying configuration touches multiple layers cleanly—rule filtering and seve
 
 ## Success Criteria
 
-- [ ] `rules.<id>.enabled: false` (and simple boolean `rules.<id>: false`) suppresses violations for all 5 rules (`rule_1`..`rule_5` and `ADR-002-R1`..`ADR-002-R5`) in checking, `--report` scoring, `--fix` (`conservative` and `aggressive`), `--fix --dry-run`, and `--clean-backups`.
-- [ ] `rules.<id>.severity` (`error`, `warning`, `info`) sets the reported severity on violations and is accurately reflected across text output (including the `N errors, M warnings` tally), JSON output, GitHub Actions annotations, and exit codes (`0` when no errors exist, `1` when errors exist).
-- [ ] `scoring.minimum_project_score` supplies the project threshold in `--report` mode when `--min-score` is omitted, while an explicit `--min-score` flag overrides it.
-- [ ] `scoring.minimum_module_score` is enforced per module in `--report` mode, failing with exit code `1` and clear diagnostics whenever any module scores below the configured threshold.
-- [ ] Unrecognized severity strings and empty YAML sections are handled gracefully with clear warnings rather than crashing or silently dropping valid config settings.
-- [ ] Default behavior with no `.check-md.yml` is 100% backward-compatible with existing tests and CLI workflows.
-- [ ] End-to-end integration tests drive real `.check-md.yml` files through `MarkdownChecker`, `FileFixer`, and the CLI, and overall `check-md` code coverage meets or exceeds 90%.
-- [ ] `scripts/run-all-checks.sh` (including `pytest` and `check-md`) passes with zero failures.
+- [x] `rules.<id>.enabled: false` (and simple boolean `rules.<id>: false`) suppresses violations for all 5 rules (`rule_1`..`rule_5` and `ADR-002-R1`..`ADR-002-R5`) in checking, `--report` scoring, `--fix` (`conservative` and `aggressive`), `--fix --dry-run`, and `--clean-backups`.
+- [x] `rules.<id>.severity` (`error`, `warning`, `info`) sets the reported severity on violations and is accurately reflected across text output (including the `N errors, M warnings` tally), JSON output, GitHub Actions annotations, and exit codes (`0` when no errors exist, `1` when errors exist).
+- [x] `scoring.minimum_project_score` supplies the project threshold in `--report` mode when `--min-score` is omitted, while an explicit `--min-score` flag overrides it.
+- [x] `scoring.minimum_module_score` is enforced per module in `--report` mode, failing with exit code `1` and clear diagnostics whenever any module scores below the configured threshold.
+- [x] Unrecognized severity strings and empty YAML sections are handled gracefully with clear warnings rather than crashing or silently dropping valid config settings.
+- [x] Default behavior with no `.check-md.yml` is 100% backward-compatible with existing tests and CLI workflows.
+- [x] End-to-end integration tests drive real `.check-md.yml` files through `MarkdownChecker`, `FileFixer`, and the CLI, and overall `check-md` code coverage meets or exceeds 90%.
+- [x] `scripts/run-all-checks.sh` (including `pytest` and `check-md`) passes with zero failures.
 
 ## Constraints
 

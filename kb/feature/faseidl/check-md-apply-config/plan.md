@@ -196,11 +196,11 @@ This plan wires `.check-md.yml` `rules:` and `scoring:` configuration settings e
 
 ### Success Criteria
 
-- [ ] End-to-end CLI tests confirm `.check-md.yml` `rules.<id>.enabled: false` suppresses violations in checking, `--report`, `--fix`, `--fix --dry-run`, `--fix-strategy aggressive`, and `--clean-backups`.
-- [ ] End-to-end CLI tests confirm `rules.<id>.severity` (`error`, `warning`, `info`) is reflected accurately in text output, tallies, JSON output, GitHub annotations, and exit codes (`0` when `total_errors == 0`, `1` when `total_errors > 0`).
-- [ ] End-to-end CLI tests confirm `scoring.minimum_project_score` supplies the default threshold, explicit `--min-score` overrides it, and `scoring.minimum_module_score` fails `--report` when any module falls below threshold.
-- [ ] `check-md/README.md` accurately reflects all five rules and `.check-md.yml` behavior.
-- [ ] Overall `check-md` code coverage meets or exceeds 90%, and `scripts/run-all-checks.sh` passes completely with zero failures.
+- [x] End-to-end CLI tests confirm `.check-md.yml` `rules.<id>.enabled: false` suppresses violations in checking, `--report`, `--fix`, `--fix --dry-run`, `--fix-strategy aggressive`, and `--clean-backups`.
+- [x] End-to-end CLI tests confirm `rules.<id>.severity` (`error`, `warning`, `info`) is reflected accurately in text output, tallies, JSON output, GitHub annotations, and exit codes (`0` when `total_errors == 0`, `1` when `total_errors > 0`).
+- [x] End-to-end CLI tests confirm `scoring.minimum_project_score` supplies the default threshold, explicit `--min-score` overrides it, and `scoring.minimum_module_score` fails `--report` when any module falls below threshold.
+- [x] `check-md/README.md` accurately reflects all five rules and `.check-md.yml` behavior.
+- [x] Overall `check-md` code coverage meets or exceeds 90%, and `scripts/run-all-checks.sh` passes completely with zero failures.
 
 ### Explicitly Deferred
 
