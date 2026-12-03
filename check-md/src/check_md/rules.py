@@ -21,6 +21,7 @@ limitations under the License.
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import date
 from enum import Enum
 from typing import Any, Optional, Set
 
@@ -1818,6 +1819,280 @@ class RuleDollarMathCollision(Rule):
             parts.append(prose_block[bidx].masked_line)
         parts.append(prose_block[end_bidx].masked_line[:end_col])
         return "\n".join(parts)
+
+
+# Canonical ADR-003 date metadata labels (ordered longest-first for unambiguous matching)
+_DATE_METADATA_LABELS: tuple[str, ...] = (
+    "Last Updated",
+    "Date Created",
+    "Date Started",
+    "Date Completed",
+    "Date",
+    "Updated",
+    "Created",
+)
+
+_DATE_LABELS_ALTERNATION = "|".join(re.escape(label) for label in _DATE_METADATA_LABELS)
+
+_DATE_METADATA_HEADER_PATTERN = re.compile(
+    rf"^(?P<prefix>[ ]{{0,3}}(?:[-*+][ \t]+)?"
+    rf"(?:\*\*(?P<bold_in>{_DATE_LABELS_ALTERNATION}):\*\*"
+    rf"|\*\*(?P<bold_out>{_DATE_LABELS_ALTERNATION})\*\*:"
+    rf"|(?P<plain>{_DATE_LABELS_ALTERNATION}):)"
+    rf"[ \t]*)(?P<rest>.*)$"
+)
+
+_DATE_TRAILING_SUFFIX_PATTERN = re.compile(r"(?:[ \t]*<br\s*/?>)?[ \t]*$", re.IGNORECASE)
+_ISO_DATE_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+
+_DATE_PLACEHOLDERS: frozenset[str] = frozenset(
+    {
+        "",
+        "[yyyy-mm-dd]",
+        "[date]",
+        "<yyyy-mm-dd>",
+        "yyyy-mm-dd",
+    }
+)
+
+
+@dataclass(frozen=True)
+class _DateMetadataMatch:
+    """Parsed components of a Markdown date metadata header line.
+
+    Invariants:
+        ``prefix + raw_value + suffix == original_line`` so detection and
+        auto-fix share a single parser that preserves formatting verbatim.
+
+    Attributes:
+        prefix: Leading indentation, optional bullet, label syntax, colon, and spacing
+        label: Canonical date metadata label text (e.g., ``"Date"``, ``"Last Updated"``)
+        raw_value: Trimmed date value text excluding any trailing ``<br>`` tag
+        suffix: Trailing spacing, optional ``<br>`` tag, and original line ending
+    """
+
+    prefix: str
+    label: str
+    raw_value: str
+    suffix: str
+
+
+def _parse_date_metadata_line(line: str) -> _DateMetadataMatch | None:
+    """Parse a Markdown metadata header line containing a canonical date label.
+
+    Supports ``**Label:** value``, ``**Label**: value``, and plain ``Label: value``
+    at the start of a line (with up to 3 leading spaces and optional list bullet),
+    while preserving any trailing ``<br>`` tag and original line ending.
+
+    Args:
+        line: Raw line from a Markdown file (with or without trailing newline)
+
+    Returns:
+        Structured ``_DateMetadataMatch`` if the line is a canonical date metadata
+        header, or ``None`` otherwise
+    """
+    if line.endswith("\r\n"):
+        body, line_ending = line[:-2], "\r\n"
+    elif line.endswith("\n"):
+        body, line_ending = line[:-1], "\n"
+    else:
+        body, line_ending = line, ""
+
+    header_match = _DATE_METADATA_HEADER_PATTERN.match(body)
+    if not header_match:
+        return None
+
+    label = (
+        header_match.group("bold_in")
+        or header_match.group("bold_out")
+        or header_match.group("plain")
+    )
+    rest = header_match.group("rest")
+    suffix_match = _DATE_TRAILING_SUFFIX_PATTERN.search(rest)
+    suffix_start = suffix_match.start() if suffix_match else len(rest)
+
+    return _DateMetadataMatch(
+        prefix=header_match.group("prefix"),
+        label=label,
+        raw_value=rest[:suffix_start],
+        suffix=rest[suffix_start:] + line_ending,
+    )
+
+
+def _is_date_placeholder(raw_value: str) -> bool:
+    """Check whether ``raw_value`` is an unpopulated template placeholder or blank.
+
+    Args:
+        raw_value: Extracted date value text from a metadata header line
+
+    Returns:
+        True if the value is blank or matches a canonical template placeholder
+    """
+    return raw_value.strip().lower() in _DATE_PLACEHOLDERS
+
+
+def _is_valid_iso_date(raw_value: str) -> bool:
+    """Validate that ``raw_value`` is a strict ISO 8601 ``YYYY-MM-DD`` calendar date.
+
+    Args:
+        raw_value: Extracted date value text from a metadata header line
+
+    Returns:
+        True if ``raw_value`` matches ``YYYY-MM-DD`` and represents a valid
+        Gregorian calendar date (including leap years), False otherwise
+    """
+    match = _ISO_DATE_PATTERN.match(raw_value)
+    if not match:
+        return False
+
+    year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    try:
+        date(year, month, day)
+    except ValueError:
+        return False
+    return True
+
+
+class RuleDateFormatting(Rule):
+    """
+    MD-DATE-001: Enforce ISO 8601 (YYYY-MM-DD) date formatting on metadata headers.
+
+    Validates canonical Markdown date metadata headers (``Date``, ``Last Updated``,
+    ``Date Created``, ``Date Started``, ``Date Completed``, ``Updated``, ``Created``)
+    per LEAP ADR 003, while ignoring unpopulated template placeholders, fenced code
+    blocks, indented code blocks, and free-form prose mentions.
+    """
+
+    FENCE_OPEN_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+    FENCE_CLOSE_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")
+    INDENTED_CODE_PATTERN = re.compile(r"^(?: {4}|\t)")
+
+    def __init__(self, severity: Severity = Severity.ERROR) -> None:
+        """Initialize MD-DATE-001 date formatting rule.
+
+        Args:
+            severity: Violation severity level (default: Severity.ERROR)
+        """
+        super().__init__(
+            rule_id="MD-DATE-001",
+            description="Format metadata dates using ISO 8601 standard (YYYY-MM-DD)",
+            severity=severity,
+        )
+
+    def check_line(self, context: LineContext) -> list[Violation]:
+        """Check a single line for non-ISO 8601 metadata date formatting.
+
+        Args:
+            context: Line context including code-block state
+
+        Returns:
+            List containing at most one Violation if the line has a non-compliant date
+        """
+        if context.in_code_block:
+            return []
+
+        metadata_match = _parse_date_metadata_line(context.line)
+        if metadata_match is None or _is_date_placeholder(metadata_match.raw_value):
+            return []
+
+        raw_value = metadata_match.raw_value
+        if _is_valid_iso_date(raw_value):
+            return []
+
+        if _ISO_DATE_PATTERN.match(raw_value):
+            message = (
+                f"Invalid calendar date '{raw_value}' in '{metadata_match.label}' metadata; "
+                "must be a valid ISO 8601 date (YYYY-MM-DD)"
+            )
+            fix_hint = "Replace with a valid ISO 8601 calendar date in YYYY-MM-DD format"
+        else:
+            message = (
+                f"Date '{raw_value}' in '{metadata_match.label}' metadata "
+                "must use ISO 8601 format (YYYY-MM-DD)"
+            )
+            fix_hint = "Format date using ISO 8601 standard (YYYY-MM-DD), e.g., 2026-08-27"
+
+        return [
+            Violation(
+                rule_id=self.rule_id,
+                line_number=context.line_number,
+                severity=self.severity,
+                message=message,
+                context=context.line.strip(),
+                fix_hint=fix_hint,
+            )
+        ]
+
+    def check_file(self, lines: list[str]) -> list[Violation]:
+        """Check entire file for non-ISO 8601 date metadata headers.
+
+        Tracks backtick/tilde fenced code blocks (including nested multi-character
+        fences) and 4-space/tab indented code blocks so code examples are skipped.
+
+        Args:
+            lines: All lines in the file
+
+        Returns:
+            List of violations found across the file
+        """
+        violations: list[Violation] = []
+        in_fenced_code = False
+        fence_char = ""
+        fence_len = 0
+        in_indented_code = False
+        prev_blank = True
+
+        for i, raw_line in enumerate(lines):
+            text = raw_line.rstrip("\r\n")
+
+            if in_fenced_code:
+                close_match = self.FENCE_CLOSE_PATTERN.match(text)
+                if (
+                    close_match
+                    and close_match.group(1)[0] == fence_char
+                    and len(close_match.group(1)) >= fence_len
+                ):
+                    in_fenced_code = False
+                    fence_char = ""
+                    fence_len = 0
+                prev_blank = False
+                continue
+
+            if text.strip() == "":
+                in_indented_code = False
+                prev_blank = True
+                continue
+
+            open_match = self.FENCE_OPEN_PATTERN.match(text)
+            if open_match:
+                marker = open_match.group(1)
+                info = open_match.group(2)
+                if marker[0] == "~" or "`" not in info:
+                    in_fenced_code = True
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    in_indented_code = False
+                    prev_blank = False
+                    continue
+
+            is_indented = bool(self.INDENTED_CODE_PATTERN.match(text))
+            if is_indented and (in_indented_code or prev_blank):
+                in_indented_code = True
+                prev_blank = False
+                continue
+            in_indented_code = False
+
+            context = LineContext(
+                line_number=i + 1,
+                line=raw_line,
+                prev_line=lines[i - 1] if i > 0 else None,
+                next_line=lines[i + 1] if i < len(lines) - 1 else None,
+                in_code_block=False,
+            )
+            violations.extend(self.check_line(context))
+            prev_blank = False
+
+        return violations
 
 
 def get_all_rules() -> list[Rule]:
