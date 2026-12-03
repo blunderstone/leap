@@ -20,11 +20,46 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import yaml
+
+# Mapping from canonical ADR-002 rule IDs to short .check-md.yml keys
+RULE_KEY_MAP: dict[str, str] = {
+    "ADR-002-R1": "rule_1",
+    "ADR-002-R2": "rule_2",
+    "ADR-002-R3": "rule_3",
+    "ADR-002-R4": "rule_4",
+    "ADR-002-R5": "rule_5",
+}
+
+VALID_SEVERITIES = frozenset({"error", "warning", "info"})
+
+
+def _normalize_severity(raw_severity: object, rule_key: str) -> str:
+    """Normalize and validate a configured severity value.
+
+    Args:
+        raw_severity: Raw severity value from YAML configuration
+        rule_key: Config key for the rule (used in warning messages)
+
+    Returns:
+        Normalized lowercase severity ("error", "warning", or "info")
+    """
+    if isinstance(raw_severity, str):
+        normalized = raw_severity.strip().lower()
+        if normalized in VALID_SEVERITIES:
+            return normalized
+
+    print(
+        f"Warning: Invalid severity {raw_severity!r} for rule '{rule_key}' "
+        f"in .check-md.yml; falling back to 'error'.",
+        file=sys.stderr,
+    )
+    return "error"
 
 
 @dataclass
@@ -49,8 +84,8 @@ class ScoringConfig:
         minimum_module_score: Minimum acceptable module score (0-100)
     """
 
-    minimum_project_score: int = 80
-    minimum_module_score: Optional[int] = None
+    minimum_project_score: float = 80.0
+    minimum_module_score: Optional[float] = None
 
 
 @dataclass
@@ -88,13 +123,17 @@ class CheckMdConfig:
             data = {}
 
         # Parse rules
-        rules = {}
-        if "rules" in data:
-            for rule_id, rule_data in data["rules"].items():
+        rules: dict[str, RuleConfig] = {}
+        rules_data = data.get("rules")
+        if isinstance(rules_data, dict):
+            for rule_id, rule_data in rules_data.items():
                 if isinstance(rule_data, dict):
+                    severity = _normalize_severity(
+                        rule_data.get("severity", "error"), str(rule_id)
+                    )
                     rules[rule_id] = RuleConfig(
-                        enabled=rule_data.get("enabled", True),
-                        severity=rule_data.get("severity", "error"),
+                        enabled=bool(rule_data.get("enabled", True)),
+                        severity=severity,
                     )
                 else:
                     # Simple boolean: rules: { rule_1: true }
@@ -102,13 +141,14 @@ class CheckMdConfig:
 
         # Parse scoring
         scoring = ScoringConfig()
-        if "scoring" in data:
-            scoring_data = data["scoring"]
-            if isinstance(scoring_data, dict):
-                scoring = ScoringConfig(
-                    minimum_project_score=scoring_data.get("minimum_project_score", 80),
-                    minimum_module_score=scoring_data.get("minimum_module_score"),
-                )
+        scoring_data = data.get("scoring")
+        if isinstance(scoring_data, dict):
+            raw_project = scoring_data.get("minimum_project_score", 80.0)
+            raw_module = scoring_data.get("minimum_module_score")
+            scoring = ScoringConfig(
+                minimum_project_score=float(raw_project) if raw_project is not None else 80.0,
+                minimum_module_score=float(raw_module) if raw_module is not None else None,
+            )
 
         # Parse exclude patterns
         exclude = data.get("exclude", [])
@@ -145,6 +185,24 @@ class CheckMdConfig:
 
             current = parent
 
+    def _resolve_rule_config(self, rule_id: str) -> RuleConfig | None:
+        """Resolve RuleConfig by mapped short key or full rule ID.
+
+        Args:
+            rule_id: Rule identifier (e.g., "ADR-002-R1" or "rule_1")
+
+        Returns:
+            Matching RuleConfig if configured, or None
+        """
+        short_key = RULE_KEY_MAP.get(rule_id)
+        if short_key is not None and short_key in self.rules:
+            return self.rules[short_key]
+
+        if rule_id in self.rules:
+            return self.rules[rule_id]
+
+        return None
+
     def is_rule_enabled(self, rule_id: str) -> bool:
         """Check if a rule is enabled.
 
@@ -154,17 +212,9 @@ class CheckMdConfig:
         Returns:
             True if rule is enabled (default: True if not configured)
         """
-        # Map full rule IDs to config keys
-        rule_key_map = {
-            "ADR-002-R1": "rule_1",
-            "ADR-002-R2": "rule_2",
-            "ADR-002-R4": "rule_4",
-        }
-
-        rule_key = rule_key_map.get(rule_id, rule_id)
-
-        if rule_key in self.rules:
-            return self.rules[rule_key].enabled
+        rule_config = self._resolve_rule_config(rule_id)
+        if rule_config is not None:
+            return rule_config.enabled
 
         # Default: enabled
         return True
@@ -178,17 +228,9 @@ class CheckMdConfig:
         Returns:
             Severity level: "error", "warning", or "info" (default: "error")
         """
-        # Map full rule IDs to config keys
-        rule_key_map = {
-            "ADR-002-R1": "rule_1",
-            "ADR-002-R2": "rule_2",
-            "ADR-002-R4": "rule_4",
-        }
-
-        rule_key = rule_key_map.get(rule_id, rule_id)
-
-        if rule_key in self.rules:
-            return self.rules[rule_key].severity
+        rule_config = self._resolve_rule_config(rule_id)
+        if rule_config is not None:
+            return rule_config.severity
 
         # Default: error
         return "error"
