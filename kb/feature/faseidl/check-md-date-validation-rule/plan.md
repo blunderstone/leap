@@ -63,10 +63,10 @@ This plan implements `MD-DATE-001` (`iso-date-format`) for automated ISO 8601 (`
 
 ### Success Criteria
 
-- [ ] `RuleDateFormatting` (`MD-DATE-001`) validates all seven metadata date labels in `**Label:**`, `**Label**:`, and plain `Label:` formats (with or without `<br>`).
-- [ ] Valid ISO 8601 dates, leap days, template placeholders, code blocks, and mid-sentence prose produce zero false positives.
-- [ ] Non-ISO formats, partial/annotated dates, and invalid Gregorian calendar dates are flagged with clear `MD-DATE-001` diagnostics.
-- [ ] Phase 1 unit tests pass with 90%+ coverage on new code.
+- [x] `RuleDateFormatting` (`MD-DATE-001`) validates all seven metadata date labels in `**Label:**`, `**Label**:`, and plain `Label:` formats (with or without `<br>`).
+- [x] Valid ISO 8601 dates, leap days, template placeholders, code blocks, and mid-sentence prose produce zero false positives.
+- [x] Non-ISO formats, partial/annotated dates, and invalid Gregorian calendar dates are flagged with clear `MD-DATE-001` diagnostics.
+- [x] Phase 1 unit tests pass with 90%+ coverage on new code.
 
 ### Explicitly Deferred
 
