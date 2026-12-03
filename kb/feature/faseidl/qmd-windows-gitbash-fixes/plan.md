@@ -118,10 +118,10 @@ This plan delivers all four bug fixes from [#70](https://github.com/blunderstone
 
 ### Success Criteria
 
-- [ ] `scripts/qmd/qmd-config` installs and uninstalls the pre-commit hook cleanly across standard repos, submodules, worktrees, and monorepo subdirectories (`<subdir>/leap`).
-- [ ] `scripts/setup-leap.sh` detects `leap` submodules declared in top-level `.gitmodules` at both `path = leap` and `path = <subdir>/leap`, setting `submodule.recurse = true`.
-- [ ] New behavioral tests in `scripts/qmd/tests/qmd-config.test.sh` and `scripts/tests/test_setup_flags.sh` pass locally, and `scripts/run-all-checks.sh` passes with zero failures.
-- [ ] Non-git directory edge case continues to skip gracefully with a warning.
+- [x] `scripts/qmd/qmd-config` installs and uninstalls the pre-commit hook cleanly across standard repos, submodules, worktrees, and monorepo subdirectories (`<subdir>/leap`).
+- [x] `scripts/setup-leap.sh` detects `leap` submodules declared in top-level `.gitmodules` at both `path = leap` and `path = <subdir>/leap`, setting `submodule.recurse = true`.
+- [x] New behavioral tests in `scripts/qmd/tests/qmd-config.test.sh` and `scripts/tests/test_setup_flags.sh` pass locally, and `scripts/run-all-checks.sh` passes with zero failures.
+- [x] Non-git directory edge case continues to skip gracefully with a warning.
 
 ### Explicitly Deferred
 
