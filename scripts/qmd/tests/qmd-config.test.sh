@@ -356,6 +356,205 @@ set -e
 assert_contains "zero exit on missing context target" "rc=$rc_ctx" "rc=0"
 assert_contains "warning message printed" "$out_ctx" "Warning: target collection"
 
+# ---- Test 13: MSYS2_ARG_CONV_EXCL scoping (REQ-1) --------------------------
+
+echo "Test 13: MSYS2_ARG_CONV_EXCL scoped strictly to qmd context add"
+MSYS_SPY_LOG="$WORK/msys-spy.log"
+MOCK_MSYS_BIN="$WORK/mock-msys-bin"
+mkdir -p "$MOCK_MSYS_BIN"
+
+cat > "$MOCK_MSYS_BIN/qmd" <<MOCK_EOF
+#!/usr/bin/env bash
+cmd="\${1:-}"
+sub="\${2:-}"
+printf 'CMD=%s SUB=%s ARG3=%s MSYS2_ARG_CONV_EXCL=%s\n' \
+  "\$cmd" "\$sub" "\${3:-}" "\${MSYS2_ARG_CONV_EXCL:-<unset>}" >> "$MSYS_SPY_LOG"
+exit 0
+MOCK_EOF
+chmod +x "$MOCK_MSYS_BIN/qmd"
+
+r_msys=$(make_repo msys-scope-repo "https://github.com/example-org/msys-scope.git")
+r_msys_real="$(cd "$r_msys" && pwd -P)"
+set +e
+out_msys=$(
+  unset MSYS2_ARG_CONV_EXCL
+  PATH="$MOCK_MSYS_BIN:$OLD_PATH" "$r_msys/utils/qmd/qmd-config" --no-schedule 2>&1
+)
+rc_msys=$?
+set -e
+msys_log="$(cat "$MSYS_SPY_LOG")"
+assert_exit_code "qmd-config exits 0 with spy qmd" 0 "$rc_msys" "$out_msys"
+assert_contains "root context add sets MSYS2_ARG_CONV_EXCL=*" "$msys_log" "CMD=context SUB=add ARG3=/ MSYS2_ARG_CONV_EXCL=*"
+assert_contains "collection context add sets MSYS2_ARG_CONV_EXCL=*" "$msys_log" "CMD=context SUB=add ARG3=qmd://msys-scope-adrs MSYS2_ARG_CONV_EXCL=*"
+assert_contains "collection add leaves MSYS2_ARG_CONV_EXCL unset" "$msys_log" "CMD=collection SUB=add ARG3=$r_msys_real MSYS2_ARG_CONV_EXCL=<unset>"
+assert_absent "collection add never receives MSYS2_ARG_CONV_EXCL=*" "$msys_log" "CMD=collection SUB=add ARG3=$r_msys_real MSYS2_ARG_CONV_EXCL=*"
+
+# ---- Test 14: Windows schtasks scheduling (REQ-3) --------------------------
+
+echo "Test 14: Windows schtasks invocation via Git bash.exe and MSYS2 guard"
+MOCK_WIN_BIN="$WORK/mock-win-bin"
+SCHTASKS_LOG="$WORK/schtasks.log"
+FAKE_GIT_ROOT="$WORK/fake-git"
+mkdir -p "$MOCK_WIN_BIN" "$FAKE_GIT_ROOT/bin"
+: > "$FAKE_GIT_ROOT/bin/bash.exe"
+chmod +x "$FAKE_GIT_ROOT/bin/bash.exe"
+
+cp "$MOCK_QMD" "$MOCK_WIN_BIN/qmd"
+chmod +x "$MOCK_WIN_BIN/qmd"
+
+cat > "$MOCK_WIN_BIN/cygpath" <<'MOCK_EOF'
+#!/usr/bin/env bash
+mode="${1:-}"
+target="${2:-}"
+if [ "$mode" = "-w" ] && [ "$target" = "/" ]; then
+  printf '%s\n' 'C:\Program Files\Git'
+elif [ "$mode" = "-u" ] && [ "$target" = 'C:\Program Files\Git\bin\bash.exe' ]; then
+  printf '%s\n' "${MOCK_FAKE_GIT_ROOT}/bin/bash.exe"
+elif [ "$mode" = "-w" ]; then
+  printf '%s\n' 'C:\Program Files\Git\usr\bin\bash.exe'
+else
+  printf '%s\n' "$target"
+fi
+MOCK_EOF
+chmod +x "$MOCK_WIN_BIN/cygpath"
+
+cat > "$MOCK_WIN_BIN/schtasks" <<'MOCK_EOF'
+#!/usr/bin/env bash
+printf 'MSYS2_ARG_CONV_EXCL=%s ARGS=%s\n' "${MSYS2_ARG_CONV_EXCL:-<unset>}" "$*" >> "$MOCK_SCHTASKS_LOG"
+sub="${1:-}"
+case "$sub" in
+  /query)
+    exit "${MOCK_SCHTASKS_QUERY_RC:-1}"
+    ;;
+  /create)
+    if [ "${MOCK_SCHTASKS_CREATE_RC:-0}" -ne 0 ]; then
+      echo "ERROR: Access is denied." >&2
+    fi
+    exit "${MOCK_SCHTASKS_CREATE_RC:-0}"
+    ;;
+  /delete)
+    if [ "${MOCK_SCHTASKS_DELETE_RC:-0}" -ne 0 ]; then
+      echo "ERROR: The specified task name does not exist." >&2
+    fi
+    exit "${MOCK_SCHTASKS_DELETE_RC:-0}"
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+MOCK_EOF
+chmod +x "$MOCK_WIN_BIN/schtasks"
+
+# Repo path with spaces to verify quoting in /tr command
+r_win="$WORK/win repo with spaces"
+mkdir -p "$r_win/kb/adr" "$r_win/utils/qmd"
+git -C "$r_win" init -q
+git -C "$r_win" remote add origin "https://github.com/example-org/win-app.git"
+: > "$r_win/kb/adr/adr-001__x.md"
+cp "$SCRIPT" "$r_win/utils/qmd/qmd-config"
+chmod +x "$r_win/utils/qmd/qmd-config"
+r_win_script_dir="$(cd "$r_win/utils/qmd" && pwd)"
+
+echo "Test 14a: install_schedule uses Git bash.exe -lc and MSYS2_ARG_CONV_EXCL=*"
+: > "$SCHTASKS_LOG"
+set +e
+out_win_install=$(
+  unset MSYS2_ARG_CONV_EXCL
+  PATH="$MOCK_WIN_BIN:$OLD_PATH" \
+  MOCK_FAKE_GIT_ROOT="$FAKE_GIT_ROOT" \
+  MOCK_SCHTASKS_LOG="$SCHTASKS_LOG" \
+  QMD_PLATFORM="MINGW64_NT-10.0" \
+  QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+  MOCK_SCHTASKS_QUERY_RC=1 \
+  MOCK_SCHTASKS_CREATE_RC=0 \
+  "$r_win/utils/qmd/qmd-config" 2>&1
+)
+rc_win_install=$?
+set -e
+sch_log_install="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "Windows install_schedule exits 0" 0 "$rc_win_install" "$out_win_install"
+assert_contains "schtasks /query receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/query /tn local.qmd.refresh.test"
+assert_contains "schtasks /create receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_install" "MSYS2_ARG_CONV_EXCL=* ARGS=/create /tn local.qmd.refresh.test"
+assert_contains "schtasks /tr invokes Git bash.exe -lc" "$sch_log_install" '"C:\Program Files\Git\bin\bash.exe" -lc'
+assert_contains "schtasks /tr single-quotes spaced qmd-refresh path" "$sch_log_install" "'$r_win_script_dir/qmd-refresh' --quiet"
+assert_absent "schtasks /tr no longer uses powershell.exe" "$sch_log_install" "powershell.exe"
+assert_contains "reports Windows Task Scheduler installation" "$out_win_install" "daily refresh installed (06:00) in Windows Task Scheduler"
+
+echo "Test 14b: --remove-schedule guards schtasks /delete with MSYS2_ARG_CONV_EXCL=*"
+: > "$SCHTASKS_LOG"
+set +e
+out_win_remove=$(
+  unset MSYS2_ARG_CONV_EXCL
+  PATH="$MOCK_WIN_BIN:$OLD_PATH" \
+  MOCK_FAKE_GIT_ROOT="$FAKE_GIT_ROOT" \
+  MOCK_SCHTASKS_LOG="$SCHTASKS_LOG" \
+  QMD_PLATFORM="MINGW64_NT-10.0" \
+  QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+  MOCK_SCHTASKS_QUERY_RC=0 \
+  MOCK_SCHTASKS_DELETE_RC=0 \
+  "$r_win/utils/qmd/qmd-config" --remove-schedule 2>&1
+)
+rc_win_remove=$?
+set -e
+sch_log_remove="$(cat "$SCHTASKS_LOG")"
+assert_exit_code "Windows --remove-schedule exits 0" 0 "$rc_win_remove" "$out_win_remove"
+assert_contains "schtasks /delete receives MSYS2_ARG_CONV_EXCL=*" "$sch_log_remove" "MSYS2_ARG_CONV_EXCL=* ARGS=/delete /tn local.qmd.refresh.test /f"
+assert_contains "reports Windows Task Scheduler removal" "$out_win_remove" "daily refresh removed from Windows Task Scheduler"
+
+echo "Test 14c: schtasks failure surfaces stderr warning on install and remove"
+: > "$SCHTASKS_LOG"
+set +e
+out_win_fail_install=$(
+  unset MSYS2_ARG_CONV_EXCL
+  PATH="$MOCK_WIN_BIN:$OLD_PATH" \
+  MOCK_FAKE_GIT_ROOT="$FAKE_GIT_ROOT" \
+  MOCK_SCHTASKS_LOG="$SCHTASKS_LOG" \
+  QMD_PLATFORM="MINGW64_NT-10.0" \
+  QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+  MOCK_SCHTASKS_QUERY_RC=1 \
+  MOCK_SCHTASKS_CREATE_RC=1 \
+  "$r_win/utils/qmd/qmd-config" 2>&1
+)
+rc_win_fail_install=$?
+set -e
+assert_exit_code "install_schedule failure does not abort qmd-config" 0 "$rc_win_fail_install" "$out_win_fail_install"
+assert_contains "install_schedule warns on schtasks failure" "$out_win_fail_install" "Warning: failed to install Windows scheduled task"
+assert_contains "install_schedule includes schtasks error detail" "$out_win_fail_install" "Access is denied"
+
+: > "$SCHTASKS_LOG"
+set +e
+out_win_fail_remove=$(
+  unset MSYS2_ARG_CONV_EXCL
+  PATH="$MOCK_WIN_BIN:$OLD_PATH" \
+  MOCK_FAKE_GIT_ROOT="$FAKE_GIT_ROOT" \
+  MOCK_SCHTASKS_LOG="$SCHTASKS_LOG" \
+  QMD_PLATFORM="MINGW64_NT-10.0" \
+  QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+  MOCK_SCHTASKS_QUERY_RC=0 \
+  MOCK_SCHTASKS_DELETE_RC=1 \
+  "$r_win/utils/qmd/qmd-config" --remove-schedule 2>&1
+)
+rc_win_fail_remove=$?
+set -e
+assert_exit_code "remove_schedule failure does not abort qmd-config" 0 "$rc_win_fail_remove" "$out_win_fail_remove"
+assert_contains "remove_schedule warns on schtasks failure" "$out_win_fail_remove" "Warning: failed to remove Windows scheduled task"
+
+echo "Test 14d: Windows --dry-run reports schtasks mechanism and guards /query"
+: > "$SCHTASKS_LOG"
+out_win_dry=$(
+  unset MSYS2_ARG_CONV_EXCL
+  PATH="$MOCK_WIN_BIN:$OLD_PATH" \
+  MOCK_FAKE_GIT_ROOT="$FAKE_GIT_ROOT" \
+  MOCK_SCHTASKS_LOG="$SCHTASKS_LOG" \
+  QMD_PLATFORM="MINGW64_NT-10.0" \
+  QMD_SCHEDULE_LABEL="local.qmd.refresh.test" \
+  MOCK_SCHTASKS_QUERY_RC=1 \
+  "$r_win/utils/qmd/qmd-config" --dry-run 2>&1
+)
+sch_log_dry="$(cat "$SCHTASKS_LOG")"
+assert_contains "Windows dry-run resolves to schtasks" "$out_win_dry" "SCHEDULE mechanism=schtasks action=install"
+assert_contains "Windows dry-run /query uses MSYS2_ARG_CONV_EXCL=*" "$sch_log_dry" "MSYS2_ARG_CONV_EXCL=* ARGS=/query /tn local.qmd.refresh.test"
+
 export PATH="$OLD_PATH"
 
 # ---- summary ----------------------------------------------------------------
