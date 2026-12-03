@@ -23,29 +23,40 @@ limitations under the License.
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-# Mapping from canonical ADR-002 rule IDs to short .check-md.yml keys
+# Mapping from canonical rule IDs to short/alias .check-md.yml keys
 RULE_KEY_MAP: dict[str, str] = {
     "ADR-002-R1": "rule_1",
     "ADR-002-R2": "rule_2",
     "ADR-002-R3": "rule_3",
     "ADR-002-R4": "rule_4",
     "ADR-002-R5": "rule_5",
+    "MD-MATH-001": "no-unescaped-dollar-math-collision",
 }
 
 DEFAULT_SEVERITY = "error"
+RULE_DEFAULT_SEVERITIES: dict[str, str] = {
+    "MD-MATH-001": "warning",
+    "no-unescaped-dollar-math-collision": "warning",
+}
 VALID_SEVERITIES = frozenset({DEFAULT_SEVERITY, "warning", "info"})
+DEFAULT_MATH_FLAVOR = "github"
+VALID_FLAVOR_TARGETS = frozenset({"commonmark", DEFAULT_MATH_FLAVOR, "katex", "intellij"})
 DEFAULT_MINIMUM_PROJECT_SCORE = 80.0
 
 
-def _normalize_severity(raw_severity: object, rule_key: str) -> str:
+def _normalize_severity(
+    raw_severity: object, rule_key: str, default: str = DEFAULT_SEVERITY
+) -> str:
     """Normalize and validate a configured severity value.
 
     Args:
         raw_severity: Raw severity value from YAML configuration
         rule_key: Config key for the rule (used in warning messages)
+        default: Fallback severity if value is invalid
 
     Returns:
         Normalized lowercase severity ("error", "warning", or "info")
@@ -57,10 +68,33 @@ def _normalize_severity(raw_severity: object, rule_key: str) -> str:
 
     print(
         f"Warning: Invalid severity {raw_severity!r} for rule '{rule_key}' "
-        f"in .check-md.yml; falling back to '{DEFAULT_SEVERITY}'.",
+        f"in .check-md.yml; falling back to '{default}'.",
         file=sys.stderr,
     )
-    return DEFAULT_SEVERITY
+    return default
+
+
+def _normalize_flavor_target(raw_flavor: object, rule_key: str) -> str:
+    """Normalize and validate a configured flavor_target option.
+
+    Args:
+        raw_flavor: Raw flavor_target value from YAML configuration
+        rule_key: Config key for the rule (used in warning messages)
+
+    Returns:
+        Normalized lowercase flavor ("commonmark", "github", "katex", or "intellij")
+    """
+    if isinstance(raw_flavor, str):
+        normalized = raw_flavor.strip().lower()
+        if normalized in VALID_FLAVOR_TARGETS:
+            return normalized
+
+    print(
+        f"Warning: Invalid flavor_target {raw_flavor!r} for rule '{rule_key}' "
+        f"in .check-md.yml; falling back to '{DEFAULT_MATH_FLAVOR}'.",
+        file=sys.stderr,
+    )
+    return DEFAULT_MATH_FLAVOR
 
 
 @dataclass
@@ -69,11 +103,13 @@ class RuleConfig:
 
     Attributes:
         enabled: Whether the rule is enabled
-        severity: Severity level (error, warning, info)
+        severity: Explicit severity override (error, warning, info) or None for rule default
+        options: Rule-specific configuration options (e.g., currency_detection, flavor_target)
     """
 
     enabled: bool = True
-    severity: str = DEFAULT_SEVERITY
+    severity: str | None = None
+    options: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -128,13 +164,28 @@ class CheckMdConfig:
         rules_data = data.get("rules")
         if isinstance(rules_data, dict):
             for rule_id, rule_data in rules_data.items():
+                rule_key = str(rule_id)
                 if isinstance(rule_data, dict):
-                    severity = _normalize_severity(
-                        rule_data.get("severity", DEFAULT_SEVERITY), str(rule_id)
-                    )
+                    rule_default = RULE_DEFAULT_SEVERITIES.get(rule_key, DEFAULT_SEVERITY)
+                    severity: str | None = None
+                    if "severity" in rule_data:
+                        severity = _normalize_severity(
+                            rule_data["severity"], rule_key, default=rule_default
+                        )
+                    options: dict[str, Any] = {}
+                    for opt_key, opt_val in rule_data.items():
+                        if opt_key in ("enabled", "severity"):
+                            continue
+                        if opt_key == "currency_detection":
+                            options[opt_key] = bool(opt_val)
+                        elif opt_key == "flavor_target":
+                            options[opt_key] = _normalize_flavor_target(opt_val, rule_key)
+                        else:
+                            options[opt_key] = opt_val
                     rules[rule_id] = RuleConfig(
                         enabled=bool(rule_data.get("enabled", True)),
                         severity=severity,
+                        options=options,
                     )
                 else:
                     # Simple boolean: rules: { rule_1: true }
@@ -224,18 +275,36 @@ class CheckMdConfig:
         # Default: enabled
         return True
 
-    def get_rule_severity(self, rule_id: str) -> str:
+    def get_rule_severity(self, rule_id: str, default: str | None = None) -> str:
         """Get severity level for a rule.
 
         Args:
-            rule_id: Rule identifier (e.g., "ADR-002-R1")
+            rule_id: Rule identifier (e.g., "ADR-002-R1", "MD-MATH-001")
+            default: Optional per-rule default severity when not explicitly configured
 
         Returns:
-            Severity level: "error", "warning", or "info" (default: "error")
+            Severity level: "error", "warning", or "info"
+        """
+        rule_config = self._resolve_rule_config(rule_id)
+        if rule_config is not None and rule_config.severity is not None:
+            return rule_config.severity
+
+        if default is not None:
+            return default
+
+        return RULE_DEFAULT_SEVERITIES.get(rule_id, DEFAULT_SEVERITY)
+
+    def get_rule_options(self, rule_id: str) -> dict[str, Any]:
+        """Get rule-specific configuration options.
+
+        Args:
+            rule_id: Rule identifier (e.g., "MD-MATH-001")
+
+        Returns:
+            Copy of rule-specific options dictionary (empty if none configured)
         """
         rule_config = self._resolve_rule_config(rule_id)
         if rule_config is not None:
-            return rule_config.severity
+            return dict(rule_config.options)
 
-        # Default: error
-        return DEFAULT_SEVERITY
+        return {}

@@ -48,7 +48,10 @@ def resolve_configured_rules(
         if not config.is_rule_enabled(rule.rule_id):
             continue
         configured_rule = copy.copy(rule)
-        configured_rule.severity = Severity(config.get_rule_severity(rule.rule_id))
+        configured_rule.severity = Severity(
+            config.get_rule_severity(rule.rule_id, default=rule.severity.value)
+        )
+        configured_rule.configure(config.get_rule_options(rule.rule_id))
         configured_rules.append(configured_rule)
     return configured_rules
 

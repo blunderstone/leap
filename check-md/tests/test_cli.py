@@ -1175,8 +1175,8 @@ class TestCliMathCollisionRule:
         json_res = runner.invoke(app, [str(md_file), "--format", "json"])
         assert json_res.exit_code == 0, json_res.output
         data = json.loads(json_res.stdout)
-        assert data["files"][0]["violations"][0]["rule_id"] == "MD-MATH-001"
-        assert data["files"][0]["violations"][0]["severity"] == "warning"
+        assert data[0]["rule"] == "MD-MATH-001"
+        assert data[0]["severity"] == "warning"
 
         gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
         assert gh_res.exit_code == 0, gh_res.output

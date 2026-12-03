@@ -4,7 +4,7 @@ A fast, Python-based markdown linter that enforces [ADR leap-adr-002](../kb/adr/
 
 ## Features
 
-- 🔍 **Five Core Rules**: Semantic headings (Rule 1), block separation (Rule 2), heading hierarchy (Rule 3), nested code blocks (Rule 4), label-value sequences (Rule 5)
+- 🔍 **Six Built-in Rules**: Semantic headings (Rule 1), block separation (Rule 2), heading hierarchy (Rule 3), nested code blocks (Rule 4), label-value sequences (Rule 5), and unescaped dollar sign math collisions (`MD-MATH-001`)
 - 🔧 **Auto-fix Mode**: Automatically correct violations with `--fix`
 - 📊 **Compliance Scoring**: Project and module-level scores (0-100)
 - ⚙️ **Configuration**: `.check-md.yml` for project-specific settings
@@ -323,6 +323,47 @@ Label-value lines that DON'T need `<br>` tags:
 
 Automatically adds `<br>` tags to the end of label-value lines (except the last line in a sequence). Also strips any trailing whitespace before adding the `<br>` tag.
 
+### MD-MATH-001: Unescaped Dollar Sign Math Collisions
+
+#### Purpose
+
+Prevent unescaped literal dollar signs (`$`) in prose, lists, and tables from triggering inline LaTeX math errors (such as `"Misplaced &"`) in math-aware renderers and IDEs (GitHub, GitLab, IntelliJ IDEA, KaTeX, MathJax, MkDocs, Docusaurus).
+
+❌ **Wrong** - unescaped currency collides with inline math parsers:
+
+```markdown
+- Frictionless $1/mo & $10/yr pricing
+- Total cost: $50 USD
+```
+
+✅ **Correct** - backslash-escaped dollar signs (CommonMark Section 6.1):
+
+```markdown
+- Frictionless \$1/mo & \$10/yr pricing
+- Total cost: \$50 USD
+```
+
+#### Detection Patterns
+
+- **Pattern A (Ampersand Collision):** Unescaped `$` pairs enclosing `&` (e.g., `$1/mo & $10/yr`).
+- **Pattern B (Currency Patterns):** Unescaped `$` followed by digits (e.g., `$10`, `$1/mo`, `$99.99`, `$50k`), controlled by `currency_detection: true`.
+- **Pattern C (Unbalanced Delimiters):** Odd number of unescaped `$` signs within a paragraph, list item, or table row.
+
+#### Valid Use Cases (Ignored Automatically)
+
+- **Legitimate inline & display LaTeX math:** `$E = mc^2$`, `$O(1)$`, `$\alpha + \beta$`, `$$x^2 + y^2 = z^2$$`
+- **Code environments:** Fenced code blocks (` ``` ` / `~~~`), indented code blocks, and single/multi-backtick inline code spans
+- **Raw HTML:** `<script>`, `<style>`, HTML comments, and inline HTML tags
+- **Already-escaped dollars:** `\$10`
+
+#### Auto-fix
+
+Escapes offending unescaped `$` characters to `\$` (CommonMark-compliant and portable) while preserving code blocks, inline code spans, HTML, display math, legitimate inline math, and already-escaped `\$` verbatim.
+
+#### Default Severity
+
+Defaults to `warning` (reports collisions without breaking CI exit codes unless escalated to `severity: error` in `.check-md.yml`).
+
 ## Command-Line Options
 
 ### Basic Options
@@ -388,7 +429,8 @@ check-md --staged
 Create `.check-md.yml` in your repository root:
 
 ```yaml
-# Rule configuration (supports short keys rule_1..rule_5 or full IDs ADR-002-R1..ADR-002-R5)
+# Rule configuration (supports short keys rule_1..rule_5, no-unescaped-dollar-math-collision,
+# or canonical IDs ADR-002-R1..ADR-002-R5, MD-MATH-001)
 rules:
   rule_1:
     enabled: true
@@ -405,6 +447,11 @@ rules:
   rule_5:
     enabled: true
     severity: error
+  no-unescaped-dollar-math-collision:
+    enabled: true
+    severity: warning        # default: warning ("error" | "warning" | "info")
+    currency_detection: true # detect $\d+ currency patterns
+    flavor_target: "github"  # "commonmark" | "github" | "katex" | "intellij"
 
 # Scoring thresholds (applied in --report mode)
 scoring:

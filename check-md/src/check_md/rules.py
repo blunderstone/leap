@@ -22,7 +22,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Set
+from typing import Any, Optional, Set
 
 from .models import LineContext, Severity, Violation
 
@@ -129,6 +129,16 @@ class Rule(ABC):
             List of violations found (empty if none)
         """
         pass
+
+    def configure(self, options: dict[str, Any]) -> None:
+        """Apply rule-specific options loaded from .check-md.yml.
+
+        Subclasses that accept custom configuration options should override this.
+
+        Args:
+            options: Mapping of option names to normalized values
+        """
+        return None
 
     def fix_violation(
         self, lines: list[str], violation: Violation, strategy: FixStrategy = FixStrategy.CONSERVATIVE
@@ -1300,6 +1310,17 @@ class RuleDollarMathCollision(Rule):
         self.currency_detection = currency_detection
         self.flavor_target = flavor_target.strip().lower()
 
+    def configure(self, options: dict[str, Any]) -> None:
+        """Apply MD-MATH-001 options from .check-md.yml.
+
+        Args:
+            options: Optional ``currency_detection`` and ``flavor_target`` values
+        """
+        if "currency_detection" in options:
+            self.currency_detection = bool(options["currency_detection"])
+        if "flavor_target" in options:
+            self.flavor_target = str(options["flavor_target"]).strip().lower()
+
     def check_line(self, context: LineContext) -> list[Violation]:
         """Not used - MD-MATH-001 overrides check_file() for block-level analysis."""
         return []
@@ -1814,4 +1835,5 @@ def get_all_rules() -> list[Rule]:
         Rule3HeadingIncrement(),
         Rule4NestedCodeBlocks(),
         Rule5LabelValueSequences(),
+        RuleDollarMathCollision(),
     ]
