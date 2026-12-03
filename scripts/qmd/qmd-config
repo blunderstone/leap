@@ -491,7 +491,8 @@ EOF
 
 # Single source of truth for identifying QMD crontab lines (current label,
 # legacy qmd-refresh, or prior qmd embed entries).
-# Mode: "filter" (print non-QMD lines), "has" (exit 0 if any match, 1 otherwise).
+# Mode: "filter" (print non-QMD lines), "match" (print QMD lines),
+# "has" (exit 0 if any match, 1 otherwise).
 cron_awk_qmd() {
   local mode="$1"
   awk -v label="# ${SCHEDULE_LABEL}" -v mode="$mode" '
@@ -501,6 +502,8 @@ cron_awk_qmd() {
                ($0 ~ /(^|[[:space:]\/"'\''])qmd["'\'']?[[:space:]]+embed([[:space:]]|$)/)
       if (mode == "filter") {
         if (!is_qmd) print
+      } else if (mode == "match") {
+        if (is_qmd) print
       } else if (mode == "has") {
         if (is_qmd) { found = 1; exit }
       }
@@ -522,6 +525,122 @@ cron_has_qmd_entry() {
   current="$(crontab -l 2>/dev/null || true)"
   [ -n "$current" ] || return 1
   printf '%s\n' "$current" | cron_awk_qmd "has"
+}
+
+# Extract "<program>\t<PATH-override>" from a crontab line, skipping the 5 cron
+# schedule fields (or @macro) and any leading VAR=VAL environment assignments
+# while respecting single- and double-quoted tokens (e.g. paths with spaces).
+cron_parse_line() {
+  printf '%s\n' "$1" | awk '
+    function next_token(s,   n, i, c, q, tok) {
+      sub(/^[[:space:]]+/, "", s)
+      if (s == "") { rest = ""; return "" }
+      n = length(s)
+      q = ""
+      tok = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q != "") {
+          if (c == q) {
+            q = ""
+          } else {
+            tok = tok c
+          }
+        } else if (c == "\"" || c == "'"'"'") {
+          q = c
+        } else if (c ~ /[[:space:]]/) {
+          rest = substr(s, i + 1)
+          return tok
+        } else {
+          tok = tok c
+        }
+      }
+      rest = ""
+      return tok
+    }
+    {
+      rest = $0
+      first = next_token(rest)
+      if (substr(first, 1, 1) != "@") {
+        for (f = 2; f <= 5; f++) next_token(rest)
+      }
+      line_path = ""
+      while (1) {
+        tok = next_token(rest)
+        if (tok == "" || substr(tok, 1, 1) == "#") break
+        if (tok ~ /^[A-Za-z_][A-Za-z0-9_]*=/) {
+          if (substr(tok, 1, 5) == "PATH=") {
+            line_path = substr(tok, 6)
+          }
+          continue
+        }
+        print tok "\t" line_path
+        exit
+      }
+    }
+  '
+}
+
+# Return 0 if the user crontab has at least one matching QMD entry and every
+# matching entry references an existing executable target.
+cron_schedule_healthy() {
+  local current matches found=0 line parsed prog line_path resolved tab
+  current="$(crontab -l 2>/dev/null || true)"
+  [ -n "$current" ] || return 1
+  matches="$(printf '%s\n' "$current" | cron_awk_qmd "match")"
+  [ -n "$matches" ] || return 1
+  tab="$(printf '\t')"
+
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    found=1
+    parsed="$(cron_parse_line "$line")"
+    [ -n "$parsed" ] || return 1
+    prog="${parsed%%"$tab"*}"
+    line_path=""
+    if [ "${parsed#*"$tab"}" != "$parsed" ]; then
+      line_path="${parsed#*"$tab"}"
+    fi
+    [ -n "$prog" ] || return 1
+    case "$prog" in
+      */*)
+        [ -f "$prog" ] && [ -x "$prog" ] || return 1
+        ;;
+      *)
+        resolved="$(PATH="${line_path:+${line_path}:}${PATH}" command -v "$prog" 2>/dev/null || true)"
+        [ -n "$resolved" ] && [ -f "$resolved" ] && [ -x "$resolved" ] || return 1
+        ;;
+    esac
+  done <<EOF
+$matches
+EOF
+  [ "$found" -eq 1 ]
+}
+
+# Extract ProgramArguments[0] from a macOS LaunchAgent plist.
+# Prefers PlistBuddy on macOS and falls back to a portable POSIX awk parser so
+# QMD_PLATFORM=Darwin tests behave identically on Linux/Windows runners.
+launchd_plist_program() {
+  local plist="$1" pb="${QMD_PLIST_BUDDY:-/usr/libexec/PlistBuddy}" prog=""
+  [ -f "$plist" ] || return 1
+  if [ -n "$pb" ] && [ -x "$pb" ]; then
+    prog="$("$pb" -c "Print :ProgramArguments:0" "$plist" 2>/dev/null || true)"
+    if [ -n "$prog" ]; then
+      printf '%s' "$prog"
+      return 0
+    fi
+  fi
+  awk '
+    /<key>ProgramArguments<\/key>/ { in_pa = 1; next }
+    in_pa && /<\/array>/ { in_pa = 0; exit }
+    in_pa && /<string>/ {
+      line = $0
+      sub(/^.*<string>/, "", line)
+      sub(/<\/string>.*$/, "", line)
+      print line
+      exit
+    }
+  ' "$plist"
 }
 
 # Resolve the Windows path to Git Bash (bash.exe) dynamically from the active
@@ -563,13 +682,56 @@ schedule_mechanism() {
   esac
 }
 
-schedule_installed() {
+# Existence check used by --remove-schedule, --uninstall, and to distinguish
+# fresh installation from repairing a broken existing schedule.
+schedule_exists() {
   case "$(schedule_mechanism)" in
     launchd) [ -f "$LAUNCH_AGENT" ] ;;
     cron) cron_has_qmd_entry ;;
     schtasks) MSYS2_ARG_CONV_EXCL='*' schtasks /query /tn "$SCHEDULE_LABEL" &>/dev/null ;;
     *) return 1 ;;
   esac
+}
+
+# Observed-health check: returns 0 only when the schedule exists and shows no
+# observed failure (missing/non-executable target or non-zero last exit status).
+# Never triggers reinstall solely because a working custom schedule points to a
+# different executable path than qmd-config would write.
+schedule_healthy() {
+  case "$(schedule_mechanism)" in
+    launchd)
+      [ -f "$LAUNCH_AGENT" ] || return 1
+      local prog status
+      prog="$(launchd_plist_program "$LAUNCH_AGENT")"
+      [ -n "$prog" ] && [ -f "$prog" ] && [ -x "$prog" ] || return 1
+      status="$(launchd_last_exit_status)"
+      case "$status" in
+        ""|"-"|"0") return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    cron)
+      cron_schedule_healthy
+      ;;
+    schtasks)
+      local q_out q_rc=0 last_result=""
+      set +e
+      q_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /query /tn "$SCHEDULE_LABEL" /fo LIST /v 2>/dev/null)"
+      q_rc=$?
+      set -e
+      [ "$q_rc" -eq 0 ] || return 1
+      last_result="$(printf '%s\n' "$q_out" | sed -n 's/^Last Result:[[:space:]]*//p' | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$//')"
+      case "$last_result" in
+        ""|"0"|"267009"|"267011") return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+schedule_installed() {
+  schedule_healthy
 }
 
 # Scheduled jobs do not read a shell profile, so PATH must be given explicitly.
@@ -797,7 +959,7 @@ if [ "$UNINSTALL" = true ]; then
     
     # 2. Remove scheduled refresh job
     echo "Removing scheduled refresh job..."
-    if schedule_installed; then
+    if schedule_exists; then
       remove_schedule
     else
       echo "  - none installed (nothing to remove)"
@@ -990,8 +1152,10 @@ if [ "$DRY_RUN" = true ]; then
     schedule_action="skip"
   elif [ "$(schedule_mechanism)" = none ]; then
     schedule_action="unsupported"
-  elif schedule_installed; then
+  elif schedule_healthy; then
     schedule_action="already-installed"
+  elif schedule_exists; then
+    schedule_action="repair"
   else
     schedule_action="install"
   fi
@@ -1167,14 +1331,17 @@ echo ""
 echo "Scheduled refresh..."
 
 if [ "$REMOVE_SCHEDULE" = true ]; then
-  if schedule_installed; then remove_schedule; else echo "  - none installed (nothing to remove)"; fi
+  if schedule_exists; then remove_schedule; else echo "  - none installed (nothing to remove)"; fi
 elif [ "$NO_SCHEDULE" = true ]; then
   echo "  - skipped (--no-schedule)"
 elif [ "$(schedule_mechanism)" = none ]; then
   echo "  - not supported on this platform ($QMD_PLATFORM)"
   echo "    run '$REFRESH_SCRIPT --quiet' periodically by whatever means you prefer"
-elif schedule_installed; then
+elif schedule_healthy; then
   echo "  ✓ already installed (unchanged)"
+elif schedule_exists; then
+  echo "  ⚠ existing schedule is unhealthy; repairing..."
+  install_schedule
 else
   install_schedule
 fi
