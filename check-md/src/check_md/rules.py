@@ -1865,6 +1865,11 @@ _DAY_MONTH_NUMERIC_PATTERN = re.compile(
     r"^(?P<first>\d{1,2})(?P<sep>[/.\-])(?P<second>\d{1,2})(?P=sep)(?P<year>\d{4})$"
 )
 _SHORT_YEAR_NUMERIC_PATTERN = re.compile(r"^\d{1,2}([/.\-])\d{1,2}\1\d{2}$")
+_ENGLISH_DATE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    _MONTH_FIRST_ENGLISH_PATTERN,
+    _DAY_FIRST_ENGLISH_PATTERN,
+)
+_MAX_MONTH = 12
 
 _ENGLISH_MONTHS: dict[str, int] = {
     "jan": 1,
@@ -1979,6 +1984,14 @@ def _is_date_placeholder(raw_value: str) -> bool:
     return raw_value.strip().lower() in _DATE_PLACEHOLDERS
 
 
+def _format_calendar_date(year: int, month: int, day: int) -> str | None:
+    """Validate Gregorian calendar bounds and return ``YYYY-MM-DD`` or ``None``."""
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
 def _is_valid_iso_date(raw_value: str) -> bool:
     """Validate that ``raw_value`` is a strict ISO 8601 ``YYYY-MM-DD`` calendar date.
 
@@ -1993,20 +2006,10 @@ def _is_valid_iso_date(raw_value: str) -> bool:
     if not match:
         return False
 
-    year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
-    try:
-        date(year, month, day)
-    except ValueError:
-        return False
-    return True
-
-
-def _format_calendar_date(year: int, month: int, day: int) -> str | None:
-    """Validate Gregorian calendar bounds and return ``YYYY-MM-DD`` or ``None``."""
-    try:
-        return date(year, month, day).isoformat()
-    except ValueError:
-        return None
+    return (
+        _format_calendar_date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        is not None
+    )
 
 
 def _try_parse_unambiguous_date(raw_value: str) -> str | None:
@@ -2037,24 +2040,15 @@ def _try_parse_unambiguous_date(raw_value: str) -> str | None:
         return None
 
     without_weekday = _WEEKDAY_PREFIX_PATTERN.sub("", normalized)
-
-    month_first = _MONTH_FIRST_ENGLISH_PATTERN.match(without_weekday)
-    if month_first:
-        month = _ENGLISH_MONTHS.get(month_first.group("month").lower())
-        if month is None:
-            return None
-        return _format_calendar_date(
-            int(month_first.group("year")), month, int(month_first.group("day"))
-        )
-
-    day_first = _DAY_FIRST_ENGLISH_PATTERN.match(without_weekday)
-    if day_first:
-        month = _ENGLISH_MONTHS.get(day_first.group("month").lower())
-        if month is None:
-            return None
-        return _format_calendar_date(
-            int(day_first.group("year")), month, int(day_first.group("day"))
-        )
+    for english_pattern in _ENGLISH_DATE_PATTERNS:
+        english_match = english_pattern.match(without_weekday)
+        if english_match:
+            month = _ENGLISH_MONTHS.get(english_match.group("month").lower())
+            if month is None:
+                return None
+            return _format_calendar_date(
+                int(english_match.group("year")), month, int(english_match.group("day"))
+            )
 
     year_first = _YEAR_FIRST_NUMERIC_PATTERN.match(normalized)
     if year_first:
@@ -2069,9 +2063,9 @@ def _try_parse_unambiguous_date(raw_value: str) -> str | None:
         first = int(dm_match.group("first"))
         second = int(dm_match.group("second"))
         year = int(dm_match.group("year"))
-        if first > 12 and second <= 12:
+        if first > _MAX_MONTH and second <= _MAX_MONTH:
             return _format_calendar_date(year, second, first)
-        if second > 12 and first <= 12:
+        if second > _MAX_MONTH and first <= _MAX_MONTH:
             return _format_calendar_date(year, first, second)
         if first == second:
             return _format_calendar_date(year, first, second)
@@ -2090,7 +2084,7 @@ def _is_ambiguous_numeric_date(raw_value: str) -> bool:
         return False
     first = int(dm_match.group("first"))
     second = int(dm_match.group("second"))
-    return 1 <= first <= 12 and 1 <= second <= 12 and first != second
+    return 1 <= first <= _MAX_MONTH and 1 <= second <= _MAX_MONTH and first != second
 
 
 class RuleDateFormatting(Rule):
@@ -2139,34 +2133,7 @@ class RuleDateFormatting(Rule):
         if _is_valid_iso_date(raw_value):
             return []
 
-        if _ISO_DATE_PATTERN.match(raw_value):
-            message = (
-                f"Invalid calendar date '{raw_value}' in '{metadata_match.label}' metadata; "
-                "must be a valid ISO 8601 date (YYYY-MM-DD)"
-            )
-            fix_hint = "Manually replace with a valid ISO 8601 calendar date in YYYY-MM-DD format"
-            auto_fixable = False
-        else:
-            message = (
-                f"Date '{raw_value}' in '{metadata_match.label}' metadata "
-                "must use ISO 8601 format (YYYY-MM-DD)"
-            )
-            parsed_iso = _try_parse_unambiguous_date(raw_value)
-            if parsed_iso is not None:
-                fix_hint = f"Replace with ISO 8601 date: {parsed_iso}"
-                auto_fixable = True
-            elif _is_ambiguous_numeric_date(raw_value):
-                fix_hint = (
-                    "Date is ambiguous (MM/DD vs DD/MM or 2-digit year); "
-                    "manually convert to ISO 8601 format (YYYY-MM-DD)"
-                )
-                auto_fixable = False
-            else:
-                fix_hint = (
-                    "Manually convert to ISO 8601 format (YYYY-MM-DD), e.g., 2026-08-27"
-                )
-                auto_fixable = False
-
+        message, fix_hint, auto_fixable = self._build_diagnostic(metadata_match.label, raw_value)
         return [
             Violation(
                 rule_id=self.rule_id,
@@ -2178,6 +2145,39 @@ class RuleDateFormatting(Rule):
                 auto_fixable=auto_fixable,
             )
         ]
+
+    @staticmethod
+    def _build_diagnostic(label: str, raw_value: str) -> tuple[str, str, bool]:
+        """Build violation ``(message, fix_hint, auto_fixable)`` for a bad date value."""
+        if _ISO_DATE_PATTERN.match(raw_value):
+            return (
+                f"Invalid calendar date '{raw_value}' in '{label}' metadata; "
+                "must be a valid ISO 8601 date (YYYY-MM-DD)",
+                "Manually replace with a valid ISO 8601 calendar date in YYYY-MM-DD format",
+                False,
+            )
+
+        message = (
+            f"Date '{raw_value}' in '{label}' metadata "
+            "must use ISO 8601 format (YYYY-MM-DD)"
+        )
+        parsed_iso = _try_parse_unambiguous_date(raw_value)
+        if parsed_iso is not None:
+            return message, f"Replace with ISO 8601 date: {parsed_iso}", True
+
+        if _is_ambiguous_numeric_date(raw_value):
+            return (
+                message,
+                "Date is ambiguous (MM/DD vs DD/MM or 2-digit year); "
+                "manually convert to ISO 8601 format (YYYY-MM-DD)",
+                False,
+            )
+
+        return (
+            message,
+            "Manually convert to ISO 8601 format (YYYY-MM-DD), e.g., 2026-08-27",
+            False,
+        )
 
     def fix_violation(
         self,
