@@ -1600,79 +1600,126 @@ class RuleDollarMathCollision(Rule):
             pos += 1
         return None
 
-    def _analyze_prose_block(self, prose_block: list[_ProseLine]) -> list[Violation]:
-        """Analyze a logical prose block for Patterns A, B, C, and strict-flavor pairs."""
+    def _find_block_offenses(
+        self, prose_block: list[_ProseLine]
+    ) -> tuple[dict[int, tuple[str, str]], dict[int, set[int]]]:
+        """Locate offending '$' columns and highest-priority reasons per block line.
+
+        Shared by detection (`check_file`) and auto-fix (`fix_violation`) so both
+        agree on every Pattern A, Pattern B, strict-flavor, and Pattern C delimiter.
+        """
         block_dollars: list[tuple[int, int]] = [
             (block_idx, col)
             for block_idx, prose_line in enumerate(prose_block)
             for col in prose_line.dollar_positions
         ]
         if not block_dollars:
-            return []
+            return {}, {}
 
         # Priority order per line: Pattern A > Pattern B > strict-flavor > Pattern C
         line_reasons: dict[int, tuple[str, str]] = {}
+        offending_cols: dict[int, set[int]] = {}
+        marked_dollars: set[tuple[int, int]] = set()
 
-        def record_reason(block_idx: int, message: str, fix_hint: str) -> None:
+        def record_offense(
+            block_idx: int, col: int, message: str, fix_hint: str
+        ) -> None:
             if block_idx not in line_reasons:
                 line_reasons[block_idx] = (message, fix_hint)
+            offending_cols.setdefault(block_idx, set()).add(col)
+            marked_dollars.add((block_idx, col))
 
         # Compute consecutive delimiter spans once for Pattern A and strict-flavor checks
-        paired_spans: list[tuple[int, int, str]] = []
+        paired_spans: list[tuple[int, int, int, int, str]] = []
         for pair_idx in range(0, len(block_dollars) - 1, 2):
             start_bidx, start_col = block_dollars[pair_idx]
             end_bidx, end_col = block_dollars[pair_idx + 1]
             span_text = self._extract_block_span(
                 prose_block, start_bidx, start_col, end_bidx, end_col
             )
-            paired_spans.append((start_bidx, end_bidx, span_text))
+            paired_spans.append((start_bidx, start_col, end_bidx, end_col, span_text))
 
         # Pattern A: ampersand math collision inside $...$
-        for start_bidx, end_bidx, span_text in paired_spans:
+        for start_bidx, start_col, end_bidx, end_col, span_text in paired_spans:
             if "&" in span_text:
                 msg = "Unescaped '$' pair contains '&', which breaks LaTeX math parsers"
                 hint = "Escape non-math '$' delimiters as '\\$' (e.g., '\\$1/mo & \\$10/yr')"
-                record_reason(start_bidx, msg, hint)
-                record_reason(end_bidx, msg, hint)
+                record_offense(start_bidx, start_col, msg, hint)
+                record_offense(end_bidx, end_col, msg, hint)
 
         # Pattern B: currency patterns ($\d+)
         if self.currency_detection:
+            msg = (
+                "Unescaped '$' preceding numeric currency value "
+                "may trigger inline math mode"
+            )
+            hint = "Escape currency '$' as '\\$'"
             for block_idx, prose_line in enumerate(prose_block):
                 for col in prose_line.dollar_positions:
                     if self.CURRENCY_AFTER_DOLLAR_PATTERN.match(
                         prose_line.masked_line, col + 1
                     ):
-                        record_reason(
-                            block_idx,
-                            (
-                                "Unescaped '$' preceding numeric currency value "
-                                "may trigger inline math mode"
-                            ),
-                            "Escape currency '$' as '\\$'",
-                        )
-                        break
+                        record_offense(block_idx, col, msg, hint)
 
         # Strict flavor check (katex / intellij): space-padded $ ... $ pairs
         if self.flavor_target in STRICT_MATH_FLAVORS:
-            for start_bidx, end_bidx, span_text in paired_spans:
+            msg = (
+                f"Unescaped '$' pair with padding may trigger inline math mode "
+                f"under '{self.flavor_target}' parser"
+            )
+            hint = "Escape non-math '$' delimiters as '\\$'"
+            for start_bidx, start_col, end_bidx, end_col, span_text in paired_spans:
                 if span_text and (span_text[0].isspace() or span_text[-1].isspace()):
-                    msg = (
-                        f"Unescaped '$' pair with padding may trigger inline math mode "
-                        f"under '{self.flavor_target}' parser"
-                    )
-                    hint = "Escape non-math '$' delimiters as '\\$'"
-                    record_reason(start_bidx, msg, hint)
-                    record_reason(end_bidx, msg, hint)
+                    record_offense(start_bidx, start_col, msg, hint)
+                    record_offense(end_bidx, end_col, msg, hint)
 
-        # Pattern C: unbalanced odd count of unescaped '$' in logical block
-        if len(block_dollars) % 2 == 1:
-            unmatched_bidx, _ = block_dollars[-1]
-            record_reason(
+        # Pattern C: odd count of remaining unescaped '$' in logical block
+        remaining_dollars = [d for d in block_dollars if d not in marked_dollars]
+        if len(remaining_dollars) % 2 == 1:
+            unmatched_bidx, unmatched_col = self._find_unmatched_dollar(
+                prose_block, remaining_dollars
+            )
+            record_offense(
                 unmatched_bidx,
+                unmatched_col,
                 "Unbalanced unescaped '$' delimiter may open inline math mode",
                 "Escape literal '$' as '\\$' or close the math expression",
             )
 
+        return line_reasons, offending_cols
+
+    def _find_unmatched_dollar(
+        self,
+        prose_block: list[_ProseLine],
+        remaining_dollars: list[tuple[int, int]],
+    ) -> tuple[int, int]:
+        """Identify the unmatched '$' in an odd-count block using flanking rules.
+
+        Pairs valid tight inline-math spans (non-space after opening '$', non-space
+        before closing '$') first so legitimate math like '$O(1)$' stays intact and
+        the stray prose '$' (e.g., '$variable') is selected.
+        """
+        open_stack: list[tuple[int, int]] = []
+        unmatched: list[tuple[int, int]] = []
+
+        for block_idx, col in remaining_dollars:
+            masked = prose_block[block_idx].masked_line
+            can_open = col + 1 < len(masked) and not masked[col + 1].isspace()
+            can_close = col > 0 and not masked[col - 1].isspace()
+
+            if can_close and open_stack:
+                open_stack.pop()
+            elif can_open:
+                open_stack.append((block_idx, col))
+            else:
+                unmatched.append((block_idx, col))
+
+        candidates = unmatched + open_stack
+        return candidates[-1] if candidates else remaining_dollars[-1]
+
+    def _analyze_prose_block(self, prose_block: list[_ProseLine]) -> list[Violation]:
+        """Analyze a logical prose block for Patterns A, B, C, and strict-flavor pairs."""
+        line_reasons, _ = self._find_block_offenses(prose_block)
         return [
             Violation(
                 rule_id=self.rule_id,
@@ -1684,6 +1731,54 @@ class RuleDollarMathCollision(Rule):
             )
             for block_idx in sorted(line_reasons)
         ]
+
+    def fix_violation(
+        self,
+        lines: list[str],
+        violation: Violation,
+        strategy: FixStrategy = FixStrategy.CONSERVATIVE,
+    ) -> list[str]:
+        """Escape offending unescaped '$' delimiters to '\\$' on the violation line.
+
+        Preserves inline code spans, code blocks, raw HTML, display math, legitimate
+        inline LaTeX math, already-escaped '\\$', and original line endings verbatim.
+
+        Args:
+            lines: All lines in the file (0-indexed)
+            violation: Violation to fix
+            strategy: Fix strategy (not used; fix is always safe and idempotent)
+
+        Returns:
+            Modified lines with offending '$' escaped
+        """
+        line_idx = violation.line_number - 1
+        if line_idx < 0 or line_idx >= len(lines) or self.flavor_target == "commonmark":
+            return lines
+
+        for prose_block in self._iter_prose_blocks(lines):
+            target_bidx = next(
+                (
+                    idx
+                    for idx, prose_line in enumerate(prose_block)
+                    if prose_line.line_number == violation.line_number
+                ),
+                None,
+            )
+            if target_bidx is None:
+                continue
+
+            _, offending_cols = self._find_block_offenses(prose_block)
+            cols = offending_cols.get(target_bidx)
+            if not cols:
+                return lines
+
+            line = lines[line_idx]
+            for col in sorted(cols, reverse=True):
+                line = line[:col] + "\\" + line[col:]
+            lines[line_idx] = line
+            return lines
+
+        return lines
 
     def _extract_block_span(
         self,

@@ -24,7 +24,7 @@ from .checker import MarkdownChecker, resolve_configured_rules
 from .config import CheckMdConfig
 from .formatting import format_violation_display
 from .models import FileResult
-from .rules import FixStrategy
+from .rules import FixStrategy, Rule
 
 
 class FileFixer:
@@ -34,16 +34,18 @@ class FileFixer:
         self,
         strategy: FixStrategy = FixStrategy.CONSERVATIVE,
         config: CheckMdConfig | None = None,
+        rules: list[Rule] | None = None,
     ) -> None:
         """Initialize fixer with rules and optional configuration.
 
         Args:
             strategy: Fix strategy (CONSERVATIVE or AGGRESSIVE)
             config: Optional CheckMdConfig controlling which rules are enabled
+            rules: Optional explicit list of rules (defaults to all rules)
         """
         self.config = config
-        rules = resolve_configured_rules(config=config)
-        self.rules = {rule.rule_id: rule for rule in rules}
+        resolved_rules = resolve_configured_rules(rules=rules, config=config)
+        self.rules = {rule.rule_id: rule for rule in resolved_rules}
         self.strategy = strategy
 
     def fix_file(
