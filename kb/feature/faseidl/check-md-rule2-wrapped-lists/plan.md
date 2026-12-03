@@ -63,11 +63,11 @@ This plan fixes `Rule2BlockSeparation` (`ADR-002-R2`) in `check-md/src/check_md/
 
 ### Success Criteria
 
-- [ ] Failing unit tests covering hard-wrapped unordered/ordered lists, lazy continuations, nested/mixed lists, loose lists, interrupting blocks, and paragraph-to-list regression guards are written and committed (TDD RED).
-- [ ] `Rule2BlockSeparation.check_file()` implements single-pass $O(n)$ CommonMark-aligned list state tracking without widening `LineContext`, and all unit tests in `test_rule2_block_separation.py` pass (TDD GREEN).
-- [ ] All existing `check-md` unit tests (including multi-line block quotes from #12, code blocks, horizontal rules, tables, and ignore comments) pass with zero regressions.
-- [ ] Statement and branch coverage on `Rule2BlockSeparation` meets or exceeds 90%.
-- [ ] Docstrings and inline comments clearly explain list-state invariants, and post-GREEN refactoring review is completed.
+- [x] Failing unit tests covering hard-wrapped unordered/ordered lists, lazy continuations, nested/mixed lists, loose lists, interrupting blocks, and paragraph-to-list regression guards are written and committed (TDD RED).
+- [x] `Rule2BlockSeparation.check_file()` implements single-pass $O(n)$ CommonMark-aligned list state tracking without widening `LineContext`, and all unit tests in `test_rule2_block_separation.py` pass (TDD GREEN).
+- [x] All existing `check-md` unit tests (including multi-line block quotes from #12, code blocks, horizontal rules, tables, and ignore comments) pass with zero regressions.
+- [x] Statement and branch coverage on `Rule2BlockSeparation` meets or exceeds 90%.
+- [x] Docstrings and inline comments clearly explain list-state invariants, and post-GREEN refactoring review is completed.
 
 ### Explicitly Deferred
 
