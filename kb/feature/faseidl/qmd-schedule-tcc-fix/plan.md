@@ -59,11 +59,11 @@ This plan delivers the macOS TCC fix, embed-only scheduled job architecture, pos
 
 ### Success Criteria
 
-- [ ] `install_schedule()` schedules `<resolved-qmd-binary> embed` directly on `launchd` and `cron` (and aligns `schtasks` without quoting regressions), while `scripts/qmd/qmd-refresh` remains unchanged for interactive use.
-- [ ] On macOS, `install_schedule()` warns when the resolved `qmd` binary resides under a TCC-protected directory (`~/Documents`, `~/Desktop`, `~/Downloads`, or `~/Library/Mobile Documents`).
-- [ ] On macOS, `install_schedule()` verifies execution after `launchctl load` via `launchctl kickstart` and exit-status inspection, emitting an actionable stderr warning instead of `✓` when execution fails.
-- [ ] Legacy `qmd-refresh` crontab entries are deduplicated on upgrade and removed cleanly by `remove_schedule()`.
-- [ ] Phase 1 unit/behavioral tests pass locally and `scripts/run-all-checks.sh` passes with zero failures.
+- [x] `install_schedule()` schedules `<resolved-qmd-binary> embed` directly on `launchd` and `cron` (and aligns `schtasks` without quoting regressions), while `scripts/qmd/qmd-refresh` remains unchanged for interactive use.
+- [x] On macOS, `install_schedule()` warns when the resolved `qmd` binary resides under a TCC-protected directory (`~/Documents`, `~/Desktop`, `~/Downloads`, or `~/Library/Mobile Documents`).
+- [x] On macOS, `install_schedule()` verifies execution after `launchctl load` via `launchctl kickstart` and exit-status inspection, emitting an actionable stderr warning instead of `✓` when execution fails.
+- [x] Legacy `qmd-refresh` crontab entries are deduplicated on upgrade and removed cleanly by `remove_schedule()`.
+- [x] Phase 1 unit/behavioral tests pass locally and `scripts/run-all-checks.sh` passes with zero failures.
 
 ### Explicitly Deferred
 
