@@ -27,8 +27,14 @@ import pytest
 from check_md.checker import MarkdownChecker
 from check_md.config import CheckMdConfig, RuleConfig
 from check_md.fixer import FileFixer
-from check_md.models import FileResult, Severity, Violation
-from check_md.rules import FixStrategy, RuleDollarMathCollision, get_all_rules
+from check_md.models import FileResult, LineContext, Severity, Violation
+from check_md.rules import (
+    FixStrategy,
+    Rule,
+    RuleDateFormatting,
+    RuleDollarMathCollision,
+    get_all_rules,
+)
 
 
 @dataclass
@@ -1136,5 +1142,161 @@ class TestFileFixerMathCollision:
         assert fixed_count >= 4
         assert md_file.read_text(encoding="utf-8") == expected
         assert checker.check_file(md_file).violations == []
+
+
+class TestFileFixerDateFormatting:
+    """Tests for FileFixer integration and convergence with MD-DATE-001."""
+
+    @pytest.mark.parametrize("strategy", [FixStrategy.CONSERVATIVE, FixStrategy.AGGRESSIVE])
+    def test_fixes_unambiguous_dates_and_previews_cleanly(
+        self, tmp_path: Path, strategy: FixStrategy
+    ) -> None:
+        """Unambiguous non-ISO dates should preview and fix in one pass."""
+        content = (
+            "# Release Notes\n"
+            "\n"
+            "**Author:** F. Andy Seidl<br>\n"
+            "**Date:** August 27, 2026<br>\n"
+            "**Last Updated:** 27-Aug-2026\n"
+        )
+        expected = (
+            "# Release Notes\n"
+            "\n"
+            "**Author:** F. Andy Seidl<br>\n"
+            "**Date:** 2026-08-27<br>\n"
+            "**Last Updated:** 2026-08-27\n"
+        )
+        md_file = tmp_path / "notes.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        date_rules = [RuleDateFormatting()]
+        checker = MarkdownChecker(rules=date_rules)
+        fixer = FileFixer(strategy=strategy, rules=date_rules)
+
+        result = checker.check_file(md_file)
+        assert [v.line_number for v in result.violations] == [4, 5]
+
+        previews = fixer.preview_fixes(md_file, result)
+        assert len(previews) == 2
+        assert all("[MD-DATE-001]" in p for p in previews)
+        assert md_file.read_text(encoding="utf-8") == content
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count == 2
+        assert md_file.read_text(encoding="utf-8") == expected
+        assert checker.check_file(md_file).violations == []
+
+    @pytest.mark.parametrize("strategy", [FixStrategy.CONSERVATIVE, FixStrategy.AGGRESSIVE])
+    def test_ambiguous_date_converges_cleanly_without_modifying_or_raising(
+        self, tmp_path: Path, strategy: FixStrategy
+    ) -> None:
+        """Ambiguous dates must remain untouched without bogus previews or RuntimeError."""
+        content = "# Doc\n\n**Date:** 01/02/2026\n"
+        md_file = tmp_path / "ambiguous.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        date_rules = [RuleDateFormatting()]
+        checker = MarkdownChecker(rules=date_rules)
+        fixer = FileFixer(strategy=strategy, rules=date_rules)
+
+        result = checker.check_file(md_file)
+        assert len(result.violations) == 1
+        assert result.violations[0].auto_fixable is False
+
+        assert fixer.preview_fixes(md_file, result) == []
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count == 0
+        assert md_file.read_text(encoding="utf-8") == content
+
+        remaining = checker.check_file(md_file)
+        assert len(remaining.violations) == 1
+        assert remaining.violations[0].rule_id == "MD-DATE-001"
+
+    def test_aggressive_mixed_file_fixes_cascades_and_leaves_ambiguous_date(
+        self, tmp_path: Path
+    ) -> None:
+        """Aggressive mode fixes ADR-002 cascades + unambiguous date and stops on ambiguous date."""
+        content = (
+            "# Title\n"
+            "\n"
+            "**Date:** August 23, 2026<br>\n"
+            "**Last Updated:** 01/02/2026\n"
+            "\n"
+            "**Section Heading**\n"
+            "\n"
+            "#### Skipped Level\n"
+            "\n"
+            "##### Deep Level\n"
+        )
+        expected = (
+            "# Title\n"
+            "\n"
+            "**Date:** 2026-08-23<br>\n"
+            "**Last Updated:** 01/02/2026\n"
+            "\n"
+            "## Section Heading\n"
+            "\n"
+            "### Skipped Level\n"
+            "\n"
+            "#### Deep Level\n"
+        )
+        md_file = tmp_path / "mixed.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        all_rules = [*get_all_rules(), RuleDateFormatting()]
+        checker = MarkdownChecker(rules=all_rules)
+        fixer = FileFixer(strategy=FixStrategy.AGGRESSIVE, rules=all_rules)
+
+        result = checker.check_file(md_file)
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+
+        assert fixed_count >= 4
+        assert md_file.read_text(encoding="utf-8") == expected
+
+        remaining = checker.check_file(md_file)
+        assert len(remaining.violations) == 1
+        assert remaining.violations[0].rule_id == "MD-DATE-001"
+        assert remaining.violations[0].line_number == 4
+        assert remaining.violations[0].auto_fixable is False
+
+    def test_aggressive_still_raises_runtime_error_for_broken_auto_fixable_rule(
+        self, tmp_path: Path
+    ) -> None:
+        """A broken auto_fixable=True rule failing to modify lines must still raise RuntimeError."""
+
+        class _BrokenFixableRule(Rule):
+            def __init__(self) -> None:
+                super().__init__(
+                    rule_id="TEST-BROKEN-001",
+                    description="Broken fixable rule for testing RuntimeError safeguard",
+                )
+
+            def check_line(self, context: LineContext) -> list[Violation]:
+                if "BROKEN" in context.line:
+                    return [
+                        Violation(
+                            rule_id=self.rule_id,
+                            line_number=context.line_number,
+                            severity=self.severity,
+                            message="Broken test violation",
+                            context=context.line.strip(),
+                            auto_fixable=True,
+                        )
+                    ]
+                return []
+
+        md_file = tmp_path / "broken.md"
+        md_file.write_text("BROKEN line\n", encoding="utf-8")
+
+        rules = [_BrokenFixableRule()]
+        checker = MarkdownChecker(rules=rules)
+        fixer = FileFixer(strategy=FixStrategy.AGGRESSIVE, rules=rules)
+
+        result = checker.check_file(md_file)
+        assert len(result.violations) == 1
+
+        with pytest.raises(RuntimeError, match="Unable to fix violations"):
+            fixer.fix_file(md_file, result, create_backup=False)
 
 

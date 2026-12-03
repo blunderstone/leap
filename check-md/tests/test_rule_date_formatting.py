@@ -21,8 +21,8 @@ limitations under the License.
 import pytest
 
 from check_md.formatting import format_rule_id_for_display
-from check_md.models import LineContext, Severity
-from check_md.rules import RuleDateFormatting
+from check_md.models import LineContext, Severity, Violation
+from check_md.rules import FixStrategy, RuleDateFormatting
 
 CANONICAL_LABELS = [
     "Date",
@@ -437,3 +437,185 @@ class TestNonCompliantDateDetection:
         assert len(outside_violations) == 1
         assert outside_violations[0].line_number == 3
         assert rule.check_line(inside) == []
+
+
+class TestAutoFixUnambiguousDates:
+    """Tests for safe MD-DATE-001 auto-fix conversion of unambiguous date formats."""
+
+    @pytest.mark.parametrize(
+        ("raw_date", "expected_iso"),
+        [
+            ("August 27, 2026", "2026-08-27"),
+            ("Thursday, August 27, 2026", "2026-08-27"),
+            ("Thu, Aug 27, 2026", "2026-08-27"),
+            ("Aug 27, 2026", "2026-08-27"),
+            ("Aug. 27, 2026", "2026-08-27"),
+            ("27 August 2026", "2026-08-27"),
+            ("27-Aug-2026", "2026-08-27"),
+            ("August 27th, 2026", "2026-08-27"),
+            ("1st Jan 2026", "2026-01-01"),
+            ("2nd Feb 2026", "2026-02-02"),
+            ("3rd Mar 2026", "2026-03-03"),
+            ("Sept 21, 2026", "2026-09-21"),
+            ("Sept. 21, 2026", "2026-09-21"),
+            ("thursday, august 27, 2026", "2026-08-27"),
+            ("27-AUG-2026", "2026-08-27"),
+        ],
+    )
+    def test_fixes_natural_language_english_dates(
+        self, rule: RuleDateFormatting, raw_date: str, expected_iso: str
+    ) -> None:
+        """Unambiguous English dates should be auto-fixable and rewritten to YYYY-MM-DD."""
+        lines = [f"**Date:** {raw_date}\n"]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].auto_fixable is True
+        assert violations[0].fix_hint is not None
+        assert expected_iso in violations[0].fix_hint
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == [f"**Date:** {expected_iso}\n"]
+        assert rule.check_file(fixed) == []
+
+    @pytest.mark.parametrize(
+        ("raw_date", "expected_iso"),
+        [
+            ("2026/08/27", "2026-08-27"),
+            ("2026.08.27", "2026-08-27"),
+            ("2026-8-7", "2026-08-07"),
+            ("2026/8/7", "2026-08-07"),
+            ("08/27/2026", "2026-08-27"),
+            ("8/27/2026", "2026-08-27"),
+            ("27-08-2026", "2026-08-27"),
+            ("27/08/2026", "2026-08-27"),
+            ("27.08.2026", "2026-08-27"),
+            ("05/05/2026", "2026-05-05"),
+            ("12-12-2026", "2026-12-12"),
+        ],
+    )
+    def test_fixes_unambiguous_numeric_dates(
+        self, rule: RuleDateFormatting, raw_date: str, expected_iso: str
+    ) -> None:
+        """Unambiguous numeric dates should be auto-fixable and rewritten to YYYY-MM-DD."""
+        lines = [f"**Date:** {raw_date}\n"]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].auto_fixable is True
+        assert violations[0].fix_hint is not None
+        assert expected_iso in violations[0].fix_hint
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == [f"**Date:** {expected_iso}\n"]
+        assert rule.check_file(fixed) == []
+
+    @pytest.mark.parametrize(
+        ("original_line", "expected_line"),
+        [
+            ("**Date:** August 27, 2026\n", "**Date:** 2026-08-27\n"),
+            ("**Date**: August 27, 2026<br>\n", "**Date**: 2026-08-27<br>\n"),
+            ("Date: August 27, 2026<br />\r\n", "Date: 2026-08-27<br />\r\n"),
+            ("- **Last Updated:** 27-Aug-2026", "- **Last Updated:** 2026-08-27"),
+            ("  **Date Created:** 08/27/2026 <br>\n", "  **Date Created:** 2026-08-27 <br>\n"),
+        ],
+    )
+    def test_fix_preserves_label_syntax_br_tags_and_line_endings(
+        self, rule: RuleDateFormatting, original_line: str, expected_line: str
+    ) -> None:
+        """Auto-fix must preserve label syntax, spacing, trailing <br>, and CRLF/LF."""
+        lines = [original_line]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        fixed = rule.fix_violation(lines.copy(), violations[0], strategy=FixStrategy.CONSERVATIVE)
+        assert fixed == [expected_line]
+
+    def test_fix_is_idempotent_and_handles_out_of_range_line(
+        self, rule: RuleDateFormatting
+    ) -> None:
+        """Re-running fix on an already-fixed line or invalid line index makes no changes."""
+        lines = ["**Date:** August 27, 2026\n"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed_once = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed_once == ["**Date:** 2026-08-27\n"]
+        assert rule.check_file(fixed_once) == []
+
+        fixed_twice = rule.fix_violation(fixed_once.copy(), violations[0])
+        assert fixed_twice == fixed_once
+
+        out_of_range_low = Violation(
+            rule_id="MD-DATE-001",
+            line_number=0,
+            severity=Severity.ERROR,
+            message="bad",
+            context="",
+        )
+        out_of_range_high = Violation(
+            rule_id="MD-DATE-001",
+            line_number=99,
+            severity=Severity.ERROR,
+            message="bad",
+            context="",
+        )
+        assert rule.fix_violation(lines.copy(), out_of_range_low) == lines
+        assert rule.fix_violation(lines.copy(), out_of_range_high) == lines
+
+
+class TestAutoFixRefusesAmbiguousAndInvalidDates:
+    """Tests that ambiguous, partial, annotated, and invalid dates are never auto-modified."""
+
+    @pytest.mark.parametrize(
+        "ambiguous_date",
+        [
+            "01/02/2026",
+            "02-01-2026",
+            "12/11/2026",
+            "03.04.2026",
+            "08/27/26",
+        ],
+    )
+    def test_refuses_ambiguous_numeric_dates(
+        self, rule: RuleDateFormatting, ambiguous_date: str
+    ) -> None:
+        """Ambiguous numeric or 2-digit-year dates must stay unmodified with auto_fixable=False."""
+        lines = [f"**Date:** {ambiguous_date}<br>\n"]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].auto_fixable is False
+        assert violations[0].fix_hint is not None
+        hint_lower = violations[0].fix_hint.lower()
+        assert "manual" in hint_lower or "ambiguous" in hint_lower
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == lines
+
+    @pytest.mark.parametrize(
+        "unfixable_date",
+        [
+            "October 2025",
+            "October 2025 (updated 2025-11-07)",
+            "Q3 2026",
+            "TBD",
+            "2026-02-30",
+            "February 30, 2026",
+            "31/04/2026",
+            "2025/02/29",
+        ],
+    )
+    def test_refuses_partial_annotated_and_invalid_dates(
+        self, rule: RuleDateFormatting, unfixable_date: str
+    ) -> None:
+        """Partial, annotated, or invalid calendar dates must stay unmodified."""
+        lines = [f"**Last Updated:** {unfixable_date}\n"]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].auto_fixable is False
+        assert violations[0].fix_hint is not None
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == lines
