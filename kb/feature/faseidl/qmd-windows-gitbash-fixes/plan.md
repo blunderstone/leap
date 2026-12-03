@@ -175,10 +175,10 @@ Isolating the Git layout refactoring in its own phase keeps diffs focused and ma
 
 ### Success Criteria
 
-- [ ] `scripts/qmd/tests/windows-gitbash.test.sh` verifies live MSYS2 argument handling, `pre-commit-qmd` execution, and end-to-end `schtasks` registration, execution, and cleanup on Windows Git Bash.
-- [ ] `.github/workflows/ci.yml` includes `validate-windows` (`windows-latest`, Git Bash) and both `ubuntu-latest` and `windows-latest` CI jobs pass green.
-- [ ] `scripts/qmd/README.md` accurately reflects Windows Git Bash behavior (if updates are needed) and all Markdown files pass `check-md`.
-- [ ] Full `scripts/run-all-checks.sh` passes on macOS with zero failures and all `goals.md` requirements are satisfied.
+- [x] `scripts/qmd/tests/windows-gitbash.test.sh` verifies live MSYS2 argument handling, `pre-commit-qmd` execution, and end-to-end `schtasks` registration, execution, and cleanup on Windows Git Bash.
+- [x] `.github/workflows/ci.yml` includes `validate-windows` (`windows-latest`, Git Bash) and both `ubuntu-latest` and `windows-latest` CI jobs pass green.
+- [x] `scripts/qmd/README.md` accurately reflects Windows Git Bash behavior (if updates are needed) and all Markdown files pass `check-md`.
+- [x] Full `scripts/run-all-checks.sh` passes on macOS with zero failures and all `goals.md` requirements are satisfied.
 
 ### Explicitly Deferred
 

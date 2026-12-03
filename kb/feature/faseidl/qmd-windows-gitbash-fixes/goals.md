@@ -97,12 +97,12 @@ Fixes span three Bash scripts (`scripts/qmd/qmd-config`, `scripts/qmd/pre-commit
 
 ## Success Criteria
 
-- [ ] `emit_context "/"` passes literal `"/"` to `qmd context add` under Git Bash / MSYS2 without disabling POSIX path conversion for `--repo-root` or `qmd collection add`, allowing `qmd-config` to complete all nine sections.
-- [ ] `scripts/qmd/pre-commit-qmd` uses a portable `XXXXXX` `mktemp` template that succeeds on macOS, Linux, and Windows Git Bash, and emits a stderr warning instead of silently no-oping if `mktemp` fails.
-- [ ] `scripts/qmd/qmd-config` guards all `schtasks` calls with `MSYS2_ARG_CONV_EXCL='*'` and schedules `qmd-refresh --quiet` via dynamically located Git `bash.exe -lc`, verified end-to-end on `windows-latest`.
-- [ ] `scripts/qmd/qmd-config` (hook wiring and `--uninstall`) and `scripts/setup-leap.sh` (`.gitmodules` / `submodule.recurse` detection) work across standard repos, submodules, and monorepo subdirectories (`<subdir>/leap`).
-- [ ] All non-Windows code paths (`launchd` on macOS, `cron` on Linux) remain unaffected and pass existing + new tests on macOS and `ubuntu-latest`.
-- [ ] `.github/workflows/ci.yml` includes a `windows-latest` Git Bash test job that passes alongside the existing `ubuntu-latest` job, and `scripts/run-all-checks.sh` passes with zero failures.
+- [x] `emit_context "/"` passes literal `"/"` to `qmd context add` under Git Bash / MSYS2 without disabling POSIX path conversion for `--repo-root` or `qmd collection add`, allowing `qmd-config` to complete all nine sections.
+- [x] `scripts/qmd/pre-commit-qmd` uses a portable `XXXXXX` `mktemp` template that succeeds on macOS, Linux, and Windows Git Bash, and emits a stderr warning instead of silently no-oping if `mktemp` fails.
+- [x] `scripts/qmd/qmd-config` guards all `schtasks` calls with `MSYS2_ARG_CONV_EXCL='*'` and schedules `qmd-refresh --quiet` via dynamically located Git `bash.exe -lc`, verified end-to-end on `windows-latest`.
+- [x] `scripts/qmd/qmd-config` (hook wiring and `--uninstall`) and `scripts/setup-leap.sh` (`.gitmodules` / `submodule.recurse` detection) work across standard repos, submodules, and monorepo subdirectories (`<subdir>/leap`).
+- [x] All non-Windows code paths (`launchd` on macOS, `cron` on Linux) remain unaffected and pass existing + new tests on macOS and `ubuntu-latest`.
+- [x] `.github/workflows/ci.yml` includes a `windows-latest` Git Bash test job that passes alongside the existing `ubuntu-latest` job, and `scripts/run-all-checks.sh` passes with zero failures.
 
 ## Constraints
 
