@@ -83,13 +83,13 @@ Distinguishing list continuation lines (including indented continuations, lazy u
 
 ## Success Criteria
 
-- [ ] Hard-wrapped unordered and ordered list items (single-line wrap, multi-line wrap, consecutive wrapped items, and lazy unindented continuations) report zero `ADR-002-R2` violations.
-- [ ] Nested lists, mixed unordered/ordered lists, and loose lists with indented continuation paragraphs report zero false-positive `ADR-002-R2` violations.
-- [ ] Genuine missing blank lines before lists (after paragraphs, headings, closed prior lists, or interrupting blocks) continue to be reported accurately, and a wrapped list missing a blank line before item 1 reports only item 1.
-- [ ] `check-md --fix` and `check-md --fix --dry-run` leave valid hard-wrapped lists untouched and insert blank lines only before genuine list-opening violations.
-- [ ] All other Rule 2 constructs (code blocks, multi-line block quotes, horizontal rules, tables) and ignore comments exhibit zero regressions.
-- [ ] Code coverage for `check-md` meets or exceeds the 90% target with comprehensive unit and `--fix`/CLI tests covering all list-continuation and regression scenarios.
-- [ ] `scripts/run-all-checks.sh` (including `pytest` and `check-md`) passes with zero failures.
+- [x] Hard-wrapped unordered and ordered list items (single-line wrap, multi-line wrap, consecutive wrapped items, and lazy unindented continuations) report zero `ADR-002-R2` violations.
+- [x] Nested lists, mixed unordered/ordered lists, and loose lists with indented continuation paragraphs report zero false-positive `ADR-002-R2` violations.
+- [x] Genuine missing blank lines before lists (after paragraphs, headings, closed prior lists, or interrupting blocks) continue to be reported accurately, and a wrapped list missing a blank line before item 1 reports only item 1.
+- [x] `check-md --fix` and `check-md --fix --dry-run` leave valid hard-wrapped lists untouched and insert blank lines only before genuine list-opening violations.
+- [x] All other Rule 2 constructs (code blocks, multi-line block quotes, horizontal rules, tables) and ignore comments exhibit zero regressions.
+- [x] Code coverage for `check-md` meets or exceeds the 90% target with comprehensive unit and `--fix`/CLI tests covering all list-continuation and regression scenarios.
+- [x] `scripts/run-all-checks.sh` (including `pytest` and `check-md`) passes with zero failures.
 
 ## Constraints
 

@@ -114,10 +114,10 @@ This plan fixes `Rule2BlockSeparation` (`ADR-002-R2`) in `check-md/src/check_md/
 
 ### Success Criteria
 
-- [ ] `FileFixer` tests confirm valid hard-wrapped unordered, ordered, and lazy-continuation lists produce zero previews and zero file mutations under `--fix`, while genuine list-opening violations insert a blank line only before item 1.
-- [ ] CLI tests confirm `t-wrapped.md` and `t-unwrapped.md` (unordered, ordered, lazy variants) exit `0`, `--fix --dry-run` proposes no edits inside lists, and genuine paragraph-to-list violations still exit `1`.
-- [ ] Cumulative `check-md` code coverage meets or exceeds 90%.
-- [ ] `scripts/run-all-checks.sh` passes completely with zero failures or violations.
+- [x] `FileFixer` tests confirm valid hard-wrapped unordered, ordered, and lazy-continuation lists produce zero previews and zero file mutations under `--fix`, while genuine list-opening violations insert a blank line only before item 1.
+- [x] CLI tests confirm `t-wrapped.md` and `t-unwrapped.md` (unordered, ordered, lazy variants) exit `0`, `--fix --dry-run` proposes no edits inside lists, and genuine paragraph-to-list violations still exit `1`.
+- [x] Cumulative `check-md` code coverage meets or exceeds 90%.
+- [x] `scripts/run-all-checks.sh` passes completely with zero failures or violations.
 
 ### Explicitly Deferred
 
