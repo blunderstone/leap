@@ -2,7 +2,7 @@
 
 **Branch:** `feature/faseidl/sequential-phase-gating`<br>
 **Base Branch:** `main`<br>
-**Date:** August 24, 2026<br>
+**Date:** 2026-08-24<br>
 **Author:** [F. Andy Seidl](https://www.linkedin.com/in/faseidl/)
 
 ---

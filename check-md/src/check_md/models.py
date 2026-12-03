@@ -42,6 +42,7 @@ class Violation:
         message: Human-readable description of the violation
         context: The offending line or relevant snippet
         fix_hint: Optional suggestion for auto-fix
+        auto_fixable: Whether the violation can be safely auto-fixed under --fix
     """
 
     rule_id: str
@@ -50,6 +51,7 @@ class Violation:
     message: str
     context: str
     fix_hint: Optional[str] = None
+    auto_fixable: bool = True
 
     def __str__(self) -> str:
         """Format violation for display.

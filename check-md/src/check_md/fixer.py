@@ -167,7 +167,11 @@ class FileFixer:
         if not result.violations:
             return False, result
 
-        # If we didn't fix anything but still have violations, fix logic is broken
+        # If all remaining violations are intentionally non-auto-fixable, stop cleanly
+        if all(not v.auto_fixable for v in result.violations):
+            return False, result
+
+        # If we didn't fix anything but still have auto-fixable violations, fix logic is broken
         if fixed_count == 0:
             raise RuntimeError(
                 f"Unable to fix violations in {file_path} after {iteration} iterations. "

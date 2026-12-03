@@ -429,4 +429,37 @@ rules:
         assert caller_rule.currency_detection is True
         assert caller_rule.flavor_target == "github"
 
+    def test_default_checker_runs_date_rule_at_error_severity(self, tmp_path: Path) -> None:
+        """Default MarkdownChecker should include MD-DATE-001 at Severity.ERROR."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text("# Doc\n\n**Date:** August 27, 2026\n", encoding="utf-8")
+
+        checker = MarkdownChecker()
+        result = checker.check_file(md_file)
+
+        assert len(result.violations) == 1
+        assert result.violations[0].rule_id == "MD-DATE-001"
+        assert result.violations[0].severity == Severity.ERROR
+        assert result.error_count == 1
+        assert result.warning_count == 0
+
+    def test_config_controls_date_rule_enablement_and_severity(self, tmp_path: Path) -> None:
+        """Config via iso-date-format should control MD-DATE-001 enablement and severity."""
+        md_file = tmp_path / "doc.md"
+        md_file.write_text("# Doc\n\n**Date:** August 27, 2026\n", encoding="utf-8")
+
+        disabled_cfg = CheckMdConfig(rules={"iso-date-format": RuleConfig(enabled=False)})
+        disabled_result = MarkdownChecker(config=disabled_cfg).check_file(md_file)
+        assert disabled_result.violations == []
+
+        warn_cfg = CheckMdConfig(
+            rules={"iso-date-format": RuleConfig(enabled=True, severity="warning")}
+        )
+        warn_result = MarkdownChecker(config=warn_cfg).check_file(md_file)
+        assert len(warn_result.violations) == 1
+        assert warn_result.violations[0].rule_id == "MD-DATE-001"
+        assert warn_result.violations[0].severity == Severity.WARNING
+        assert warn_result.warning_count == 1
+        assert warn_result.error_count == 0
+
 

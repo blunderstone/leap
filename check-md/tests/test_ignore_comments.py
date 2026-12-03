@@ -296,3 +296,29 @@ class TestIgnoreCommentsIntegration:
         math_violations = [v for v in result.violations if v.rule_id == "MD-MATH-001"]
         assert [v.line_number for v in math_violations] == [13]
 
+    def test_ignore_comments_suppress_date_formatting_rule(self, tmp_path: Path) -> None:
+        """Ignore comments (inline, next, begin/end) should suppress MD-DATE-001."""
+        md_file = tmp_path / "date_ignore.md"
+        md_file.write_text(
+            "# Document\n"
+            "\n"
+            "**Date:** August 27, 2026 <!-- check-md-ignore -->\n"
+            "\n"
+            "<!-- check-md-ignore-next -->\n"
+            "**Last Updated:** 08/27/2026\n"
+            "\n"
+            "<!-- check-md-ignore-begin -->\n"
+            "**Date Created:** October 2025\n"
+            "**Date Completed:** 01/02/2026\n"
+            "<!-- check-md-ignore-end -->\n"
+            "\n"
+            "**Updated:** Thursday, August 27, 2026\n",
+            encoding="utf-8",
+        )
+
+        checker = MarkdownChecker()
+        result = checker.check_file(md_file)
+
+        date_violations = [v for v in result.violations if v.rule_id == "MD-DATE-001"]
+        assert [v.line_number for v in date_violations] == [13]
+

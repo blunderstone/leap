@@ -8,7 +8,7 @@ This document outlines repo-specific conventions, development guidelines, and co
 
 ### Markdown Validation (check-md)
 
-`check-md` is a fast Python-based Markdown linter that enforces the five LEAP documentation rules. It is globally installed and can be run **directly** from any directory in the workspace:
+`check-md` is a fast Python-based Markdown linter that enforces the LEAP documentation rules (ADR-002 Rules 1–5, `MD-MATH-001`, and `MD-DATE-001`). It is globally installed and can be run **directly** from any directory in the workspace:
 
 - **Check specific directory/file:** `check-md kb/` or `check-md kb/guide-document-taxonomy.md`
 - **Auto-fix violations:** `check-md kb/ --fix`
@@ -19,6 +19,13 @@ This document outlines repo-specific conventions, development guidelines, and co
 ## AI Workspace Skills & Phase Gating
 
 If specialized workspace skills are available (e.g., `leap-start`, `leap-dev`, `leap-pr`, `leap-handoff`, `leap-finish`), you **MUST** prioritize activating and following them.
+
+### GitHub Project Board Synchronization
+
+Whenever starting work on a GitHub issue via `/leap-start`, you **MUST** move that issue to the **In Progress** column on the **LEAP Development** GitHub Project board (`blunderstone` org Project #1):
+
+- Look up the project item ID (or add the issue with `gh project item-add 1 --owner blunderstone --url <issue-url>` if not yet on the board) and update its `Status` field to **In Progress** via `gh project item-edit`.
+- Refer to `kb/guide-github-project-management.md` for full project board columns, label taxonomy, and issue/PR workflow conventions.
 
 ### Concise Fallback Gating
 

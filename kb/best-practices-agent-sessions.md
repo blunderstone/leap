@@ -2,7 +2,7 @@
 
 **Author:** [F. Andy Seidl](https://www.linkedin.com/in/faseidl/)<br>
 **Date:** 2026-01-13<br>
-**Last Updated:** August 23, 2026
+**Last Updated:** 2026-08-23
 
 ---
 

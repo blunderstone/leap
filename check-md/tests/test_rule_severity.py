@@ -27,6 +27,7 @@ from check_md.rules import (
     Rule3HeadingIncrement,
     Rule4NestedCodeBlocks,
     Rule5LabelValueSequences,
+    RuleDateFormatting,
     RuleDollarMathCollision,
     get_all_rules,
 )
@@ -38,9 +39,10 @@ class TestRuleSeverity:
     """Tests that all five rules honor configurable severity and default to ERROR."""
 
     def test_all_rules_default_severities(self) -> None:
-        """ADR-002 rules should default to ERROR and MD-MATH-001 should default to WARNING."""
+        """ADR-002 and MD-DATE-001 default to ERROR; MD-MATH-001 defaults to WARNING."""
         rules_by_id = {rule.rule_id: rule for rule in get_all_rules()}
         assert "MD-MATH-001" in rules_by_id
+        assert "MD-DATE-001" in rules_by_id
         for rule_id, rule in rules_by_id.items():
             expected = Severity.WARNING if rule_id == "MD-MATH-001" else Severity.ERROR
             assert rule.severity == expected, f"{rule_id} should default to {expected}"
@@ -147,6 +149,16 @@ class TestRuleSeverity:
         severity = Severity(severity_value)
         rule = RuleDollarMathCollision(severity=severity)
         violations = rule.check_file(["Total cost: $50 USD\n"])
+
+        assert len(violations) == 1
+        assert violations[0].severity == severity
+
+    @pytest.mark.parametrize("severity_value", SEVERITY_VALUES)
+    def test_date_rule_emits_configured_severity(self, severity_value: str) -> None:
+        """MD-DATE-001 should attach its configured severity to emitted violations."""
+        severity = Severity(severity_value)
+        rule = RuleDateFormatting(severity=severity)
+        violations = rule.check_file(["**Date:** August 27, 2026\n"])
 
         assert len(violations) == 1
         assert violations[0].severity == severity
