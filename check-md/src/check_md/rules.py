@@ -311,11 +311,16 @@ class Rule2BlockSeparation(Rule):
     - Block quotes (>)
     - Horizontal rules (---, ***)
     - Tables (|)
+
+    Overrides check_file() to track open-list state across lines so hard-wrapped
+    and continued list items (indented, lazy, nested, and loose) are not falsely
+    flagged as new lists opening against a preceding paragraph.
     """
 
     # Patterns for block-level constructs
     LIST_PATTERN = re.compile(r"^\s*[-*+]\s+\S")  # Unordered list
     ORDERED_LIST_PATTERN = re.compile(r"^\s*\d+\.\s+\S")  # Ordered list
+    HEADING_PATTERN = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")  # ATX heading
     CODE_FENCE_PATTERN = re.compile(r"^`{3,}")  # Code fence
     BLOCKQUOTE_PATTERN = re.compile(r"^\s*>\s")  # Block quote
     BLOCKQUOTE_CONTINUATION_PATTERN = re.compile(r"^\s*>")  # Block quote continuation
@@ -328,7 +333,116 @@ class Rule2BlockSeparation(Rule):
             description="Blank lines required before block-level constructs",
         )
 
-    def check_line(self, context: LineContext) -> list[Violation]:
+    def check_file(self, lines: list[str]) -> list[Violation]:
+        """Check entire file for missing blank lines before block constructs.
+
+        Inspecting only the immediately preceding line cannot distinguish a
+        hard-wrapped list continuation line from a preceding paragraph line.
+        Tracking open-list state across lines follows CommonMark continuation
+        semantics while keeping single-pass O(n) traversal.
+
+        Args:
+            lines: All lines in the file
+
+        Returns:
+            List of all violations found
+        """
+        violations: list[Violation] = []
+        in_code_block = False
+        code_block_fence: str | None = None
+        in_list = False
+        saw_blank_in_list = False
+
+        for i, line in enumerate(lines):
+            context = LineContext(
+                line_number=i + 1,
+                line=line,
+                prev_line=lines[i - 1] if i > 0 else None,
+                next_line=lines[i + 1] if i < len(lines) - 1 else None,
+                in_code_block=in_code_block,
+                code_block_fence=code_block_fence,
+            )
+
+            violations.extend(self.check_line(context, in_list=in_list))
+
+            if not in_code_block:
+                in_list, saw_blank_in_list = self._update_list_state(
+                    line, in_list, saw_blank_in_list
+                )
+
+            # Update fenced code block state AFTER checking the line (mirrors Rule.check_file)
+            fence_match = self.CODE_FENCE_PATTERN.match(line)
+            if fence_match:
+                fence = fence_match.group(0)
+                if not in_code_block:
+                    in_code_block = True
+                    code_block_fence = fence
+                elif fence == code_block_fence:
+                    in_code_block = False
+                    code_block_fence = None
+
+        return violations
+
+    def _is_list_item(self, line: str) -> bool:
+        """Return True if line begins an unordered or ordered list item."""
+        return bool(self.LIST_PATTERN.match(line) or self.ORDERED_LIST_PATTERN.match(line))
+
+    def _update_list_state(
+        self, line: str, in_list: bool, saw_blank_in_list: bool
+    ) -> tuple[bool, bool]:
+        """Advance open-list state after examining a non-code-block line.
+
+        Follows CommonMark list continuation rules:
+        - Any list item marker opens or continues a list.
+        - A blank line inside a list leaves it open (loose list) until either
+          indented continuation content arrives or a column-0 line closes it.
+        - Interrupting top-level block constructs (headings, horizontal rules,
+          column-0 code fences, unindented block quotes or tables) close an open list.
+        - Without an intervening blank line, both indented wraps and unindented
+          CommonMark lazy continuation lines keep the list open.
+
+        Args:
+            line: Current non-code-block line
+            in_list: Whether a list is currently open
+            saw_blank_in_list: Whether a blank line was seen since the last list content
+
+        Returns:
+            Updated (in_list, saw_blank_in_list) tuple
+        """
+        if line.strip() == "":
+            return (True, True) if in_list else (False, False)
+
+        if self._is_list_item(line):
+            return (True, False)
+
+        if not in_list:
+            return (False, False)
+
+        is_indented = line[0] in (" ", "\t")
+
+        # Interrupting block constructs close an open list; indented nested blocks stay inside it.
+        if (
+            self.HEADING_PATTERN.match(line)
+            or self.HORIZONTAL_RULE_PATTERN.match(line)
+            or self.CODE_FENCE_PATTERN.match(line)
+            or (
+                not is_indented
+                and (
+                    self.BLOCKQUOTE_CONTINUATION_PATTERN.match(line)
+                    or self.TABLE_PATTERN.match(line)
+                )
+            )
+        ):
+            return (False, False)
+
+        # After a blank line, only indented content continues a loose list item.
+        if saw_blank_in_list:
+            return (True, False) if is_indented else (False, False)
+
+        # Without a blank line, ordinary text continues the item (indented or lazy).
+        return (True, False)
+
+    def check_line(self, context: LineContext, in_list: bool = False) -> list[Violation]:
         """Check for missing blank lines before block constructs.
 
         Per CommonMark spec, block-level elements require blank lines
@@ -337,6 +451,7 @@ class Rule2BlockSeparation(Rule):
 
         Args:
             context: Line context
+            in_list: Whether the line occurs inside an already-open list
 
         Returns:
             List containing 0 or 1 violation
@@ -355,16 +470,12 @@ class Rule2BlockSeparation(Rule):
 
         # Check each block construct type
         if self.LIST_PATTERN.match(line):
-            # Don't flag if previous line is also a list item (continuation)
-            if not (
-                self.LIST_PATTERN.match(prev) or self.ORDERED_LIST_PATTERN.match(prev)
-            ):
+            # Suppress when inside an open list (or directly after a list item in standalone calls)
+            if not (in_list or self._is_list_item(prev)):
                 violations.append(self._create_violation(context, "unordered list"))
         elif self.ORDERED_LIST_PATTERN.match(line):
-            # Don't flag if previous line is also a list item (continuation)
-            if not (
-                self.LIST_PATTERN.match(prev) or self.ORDERED_LIST_PATTERN.match(prev)
-            ):
+            # Suppress when inside an open list (or directly after a list item in standalone calls)
+            if not (in_list or self._is_list_item(prev)):
                 violations.append(self._create_violation(context, "ordered list"))
         elif self.CODE_FENCE_PATTERN.match(line):
             violations.append(self._create_violation(context, "code block"))
