@@ -59,11 +59,11 @@ This plan delivers all four bug fixes from [#70](https://github.com/blunderstone
 
 ### Success Criteria
 
-- [ ] `emit_context` scopes `MSYS2_ARG_CONV_EXCL='*'` strictly to `qmd context add`, and tests verify `qmd collection add` does not inherit it.
-- [ ] `scripts/qmd/pre-commit-qmd` uses a portable `XXXXXX` `mktemp` template and warns on stderr if `mktemp` fails, covered by `scripts/qmd/tests/pre-commit-qmd.test.sh`.
-- [ ] `scripts/qmd/qmd-config` guards all `schtasks` invocations with `MSYS2_ARG_CONV_EXCL='*'` and schedules `qmd-refresh --quiet` via dynamically resolved Git `bash.exe -lc`, covered by mocked Windows tests in `scripts/qmd/tests/qmd-config.test.sh`.
-- [ ] All macOS/Linux (`launchd`/`cron`) tests and `scripts/run-all-checks.sh` pass with zero failures.
-- [ ] Inline comments document MSYS2 scoping, portable `mktemp`, and Git Bash `schtasks` invocation.
+- [x] `emit_context` scopes `MSYS2_ARG_CONV_EXCL='*'` strictly to `qmd context add`, and tests verify `qmd collection add` does not inherit it.
+- [x] `scripts/qmd/pre-commit-qmd` uses a portable `XXXXXX` `mktemp` template and warns on stderr if `mktemp` fails, covered by `scripts/qmd/tests/pre-commit-qmd.test.sh`.
+- [x] `scripts/qmd/qmd-config` guards all `schtasks` invocations with `MSYS2_ARG_CONV_EXCL='*'` and schedules `qmd-refresh --quiet` via dynamically resolved Git `bash.exe -lc`, covered by mocked Windows tests in `scripts/qmd/tests/qmd-config.test.sh`.
+- [x] All macOS/Linux (`launchd`/`cron`) tests and `scripts/run-all-checks.sh` pass with zero failures.
+- [x] Inline comments document MSYS2 scoping, portable `mktemp`, and Git Bash `schtasks` invocation.
 
 ### Explicitly Deferred
 
