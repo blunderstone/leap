@@ -98,10 +98,10 @@ The workspace includes a standard suite of custom skills designed to enforce a h
 
 * **Trigger:** "/leap-dev" or "implement Phase 1 of our plan".
 * **What it does:** Enforces a strict Test-Driven Development (TDD) workflow based on `kb/best-practices-tdd.md`.
-* **The RED/GREEN Gating Loop:**
+* **The RED-GREEN-REFACTOR Gating Loop:**
   1. **RED state:** Guides the agent to write failing tests, run them to verify failure, and **halt for review and commit** (`test(<module>): ... (TDD RED)`).
   2. **GREEN state:** Guides the agent to write the minimal code to satisfy tests, run them to verify success, and **halt for review and commit** (`fix(<module>): ... (TDD GREEN)`).
-  3. **Refactor:** Perform cleanups and optimizations while ensuring tests remain green.
+  3. **REFACTOR state:** Requires a mandatory post-GREEN quality audit against a language-neutral checklist (cohesion/SRP, clarity/naming/magic values, duplication, resource hygiene, error boundaries, and dead code/test hygiene), followed by either a human-gated atomic commit (`refactor(<module>): ... (TDD REFACTOR)`) with passing tests, coverage, and linters, or an explicit documented no-refactor rationale confirming the GREEN implementation is already clean and optimal.
 
 ### 3. `leap-handoff` (Session Pause)
 
