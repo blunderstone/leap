@@ -30,8 +30,20 @@ from .checker import MarkdownChecker
 from .config import DEFAULT_MINIMUM_PROJECT_SCORE, CheckMdConfig
 from .fixer import FileFixer
 from .formatting import format_rule_id_for_display, format_violation_display
-from .models import FileResult, Severity
+from .models import FileResult, ProjectScore, Severity
 from .scorer import calculate_project_score, format_score_indicator
+
+_SEVERITY_COLORS: dict[Severity, str] = {
+    Severity.ERROR: typer.colors.RED,
+    Severity.WARNING: typer.colors.YELLOW,
+    Severity.INFO: typer.colors.CYAN,
+}
+
+_GITHUB_ANNOTATION_LEVELS: dict[Severity, str] = {
+    Severity.ERROR: "error",
+    Severity.WARNING: "warning",
+    Severity.INFO: "notice",
+}
 
 app = typer.Typer(
     name="check-md",
@@ -206,12 +218,7 @@ def format_text_output(results: List[FileResult], verbose: bool) -> str:
         for violation in result.violations:
             # Format: file.md:42: message [Rule 1]
             formatted = format_violation_display(violation)
-            if violation.severity == Severity.ERROR:
-                severity_color = typer.colors.RED
-            elif violation.severity == Severity.WARNING:
-                severity_color = typer.colors.YELLOW
-            else:
-                severity_color = typer.colors.CYAN
+            severity_color = _SEVERITY_COLORS.get(violation.severity, typer.colors.RED)
             styled = typer.style(formatted, fg=severity_color)
 
             output_lines.append(
@@ -268,12 +275,7 @@ def format_github_output(results: List[FileResult]) -> str:
     for result in results:
         for violation in result.violations:
             # GitHub Actions annotation format: title=message::[Rule N]
-            if violation.severity == Severity.ERROR:
-                level = "error"
-            elif violation.severity == Severity.WARNING:
-                level = "warning"
-            else:
-                level = "notice"
+            level = _GITHUB_ANNOTATION_LEVELS.get(violation.severity, "error")
             formatted = format_violation_display(violation, separator="::")
             output_lines.append(
                 f"::{level} file={result.file_path},line={violation.line_number},"
@@ -387,6 +389,69 @@ def format_score_report(
     return "\n".join(output_lines)
 
 
+def _resolve_min_project_score(
+    cli_min_score: float | None,
+    config: CheckMdConfig | None,
+) -> float:
+    """Resolve effective minimum project score: CLI flag > config > default."""
+    if cli_min_score is not None:
+        return cli_min_score
+    if config is not None:
+        return config.scoring.minimum_project_score
+    return DEFAULT_MINIMUM_PROJECT_SCORE
+
+
+def _evaluate_score_thresholds(
+    project: ProjectScore,
+    min_project_score: float,
+    min_module_score: float | None,
+) -> bool:
+    """Evaluate project and per-module score thresholds and emit pass/fail output.
+
+    Args:
+        project: Computed ProjectScore
+        min_project_score: Effective minimum overall project score
+        min_module_score: Optional minimum score required for every module
+
+    Returns:
+        True if all active thresholds pass, False otherwise
+    """
+    project_failed = project.score < min_project_score
+    failing_modules = (
+        [m for m in project.module_scores if m.score < min_module_score]
+        if min_module_score is not None
+        else []
+    )
+
+    if project_failed or failing_modules:
+        if project_failed:
+            typer.secho(
+                f"\n✗ Score {project.score:.1f}% below minimum threshold "
+                f"of {min_project_score:.1f}%",
+                fg=typer.colors.RED,
+                err=True,
+            )
+        for module in failing_modules:
+            typer.secho(
+                f"✗ Module '{module.module_path}' score {module.score:.1f}% below "
+                f"minimum module threshold of {min_module_score:.1f}%",
+                fg=typer.colors.RED,
+                err=True,
+            )
+        return False
+
+    typer.secho(
+        f"\n✓ Score {project.score:.1f}% meets minimum threshold of {min_project_score:.1f}%",
+        fg=typer.colors.GREEN,
+    )
+    if min_module_score is not None:
+        typer.secho(
+            f"✓ All modules meet minimum module threshold of {min_module_score:.1f}%",
+            fg=typer.colors.GREEN,
+        )
+    return True
+
+
 @app.command()
 def main(
     files: Optional[List[str]] = typer.Argument(
@@ -442,7 +507,7 @@ def main(
         "--sort",
         help="Sort order for score report (requires --report)",
     ),
-    min_score: Optional[float] = typer.Option(
+    min_score: float | None = typer.Option(
         None,
         "--min-score",
         help="Minimum acceptable project score (overrides .check-md.yml; default: 80.0)",
@@ -663,55 +728,11 @@ def main(
             score_output = format_score_report(results, sort_by)
             typer.echo(score_output)
 
-            # Resolve effective project threshold: CLI flag > config > built-in default
-            effective_min_score = (
-                min_score
-                if min_score is not None
-                else (
-                    config.scoring.minimum_project_score
-                    if config is not None
-                    else DEFAULT_MINIMUM_PROJECT_SCORE
-                )
-            )
+            effective_min_score = _resolve_min_project_score(min_score, config)
             min_module_score = config.scoring.minimum_module_score if config is not None else None
-
-            # Evaluate project and per-module score thresholds
             project = calculate_project_score(results)
-            project_failed = project.score < effective_min_score
-            failing_modules = (
-                [m for m in project.module_scores if m.score < min_module_score]
-                if min_module_score is not None
-                else []
-            )
-
-            if project_failed or failing_modules:
-                if project_failed:
-                    typer.secho(
-                        f"\n✗ Score {project.score:.1f}% below minimum threshold "
-                        f"of {effective_min_score:.1f}%",
-                        fg=typer.colors.RED,
-                        err=True,
-                    )
-                for module in failing_modules:
-                    typer.secho(
-                        f"✗ Module '{module.module_path}' score {module.score:.1f}% below "
-                        f"minimum module threshold of {min_module_score:.1f}%",
-                        fg=typer.colors.RED,
-                        err=True,
-                    )
-                raise typer.Exit(code=1)
-
-            typer.secho(
-                f"\n✓ Score {project.score:.1f}% meets minimum threshold "
-                f"of {effective_min_score:.1f}%",
-                fg=typer.colors.GREEN,
-            )
-            if min_module_score is not None:
-                typer.secho(
-                    f"✓ All modules meet minimum module threshold of {min_module_score:.1f}%",
-                    fg=typer.colors.GREEN,
-                )
-            raise typer.Exit(code=0)
+            passed = _evaluate_score_thresholds(project, effective_min_score, min_module_score)
+            raise typer.Exit(code=0 if passed else 1)
 
         # Format output (non-report mode)
         if format == "json":
