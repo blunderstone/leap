@@ -1,0 +1,429 @@
+"""
+test_rule_math_collision.py — Tests for MD-MATH-001: Unescaped Dollar Sign Math Collisions.
+
+Author: F. Andy Seidl (https://www.linkedin.com/in/faseidl/)
+
+Copyright 2026 Blunderstone LLC
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+"""
+
+import pytest
+
+from check_md.models import Severity
+from check_md.rules import RuleDollarMathCollision
+
+
+@pytest.fixture
+def rule() -> RuleDollarMathCollision:
+    """Create default MD-MATH-001 rule instance."""
+    return RuleDollarMathCollision()
+
+
+class TestRuleMetadataAndOptions:
+    """Tests for MD-MATH-001 metadata, default severity, and option initialization."""
+
+    def test_default_metadata(self, rule: RuleDollarMathCollision) -> None:
+        """Rule should expose canonical ID MD-MATH-001 and default WARNING severity."""
+        assert rule.rule_id == "MD-MATH-001"
+        assert rule.severity == Severity.WARNING
+        assert rule.currency_detection is True
+        assert rule.flavor_target == "github"
+
+    @pytest.mark.parametrize("severity", [Severity.ERROR, Severity.WARNING, Severity.INFO])
+    def test_custom_severity_attached_to_violations(self, severity: Severity) -> None:
+        """Emitted violations should carry the configured severity."""
+        custom_rule = RuleDollarMathCollision(severity=severity)
+        violations = custom_rule.check_file(["Total cost: $50 USD"])
+
+        assert len(violations) == 1
+        assert violations[0].rule_id == "MD-MATH-001"
+        assert violations[0].severity == severity
+        assert violations[0].line_number == 1
+
+
+class TestPatternAAmpersandCollision:
+    """Tests for Pattern A: unescaped $ pairs enclosing '&'."""
+
+    def test_currency_pair_with_ampersand_in_list_item(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Issue #18 primary example: '$1/mo & $10/yr' must be flagged."""
+        lines = ["- Frictionless $1/mo & $10/yr pricing"]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
+        assert violations[0].rule_id == "MD-MATH-001"
+        assert "&" in violations[0].message or "ampersand" in violations[0].message.lower()
+        assert violations[0].fix_hint is not None
+
+    def test_non_currency_pair_with_ampersand(self) -> None:
+        """Pattern A should fire even when currency_detection is disabled."""
+        rule = RuleDollarMathCollision(currency_detection=False)
+        lines = ["Compare plans $Alpha & $Beta side by side."]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
+        assert "&" in violations[0].message or "ampersand" in violations[0].message.lower()
+
+    def test_ampersand_collision_inside_table_row(self, rule: RuleDollarMathCollision) -> None:
+        """Ampersand collision inside a Markdown table cell should be detected."""
+        lines = [
+            "| Tier | Pricing |",
+            "|------|---------|",
+            "| Pro  | $1/mo & $10/yr |",
+        ]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 3
+
+
+class TestPatternBCurrencyDetection:
+    """Tests for Pattern B: unescaped $ preceding numeric currency values."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "Basic plan costs $10 per month.",
+            "Pricing starts at $1/mo for hobbyists.",
+            "Sale price is $99.99 today.",
+            "Enterprise tier starts at $1,250.00 annually.",
+            "Budget cap is $50k for Q4.",
+            "Plans: $1/mo, $10/yr, or $99.99 lifetime.",
+        ],
+    )
+    def test_detects_currency_patterns(
+        self, rule: RuleDollarMathCollision, line: str
+    ) -> None:
+        """Unescaped currency patterns should produce a single violation on the line."""
+        violations = rule.check_file([line])
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
+        assert violations[0].rule_id == "MD-MATH-001"
+
+    def test_currency_detection_disabled_ignores_balanced_currency_pair(self) -> None:
+        """Disabling currency_detection skips Pattern B when $ delimiters are balanced without '&'."""
+        rule = RuleDollarMathCollision(currency_detection=False)
+        lines = ["Prices range from $10 to $20 depending on region."]
+        violations = rule.check_file(lines)
+
+        assert violations == []
+
+    def test_currency_detection_disabled_still_flags_unbalanced_currency(self) -> None:
+        """Even with currency_detection=False, a single unbalanced $ triggers Pattern C."""
+        rule = RuleDollarMathCollision(currency_detection=False)
+        lines = ["Total cost: $50 USD"]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
+        assert "unbalanced" in violations[0].message.lower()
+
+
+class TestPatternCUnbalancedDelimiters:
+    """Tests for Pattern C: odd count of unescaped $ in a logical prose block."""
+
+    def test_single_unbalanced_non_currency_dollar_in_paragraph(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Single unbalanced $ in prose should be flagged."""
+        lines = ["Use the $variable marker carefully in prose."]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
+        assert "unbalanced" in violations[0].message.lower()
+
+    def test_unbalanced_dollar_in_list_item_does_not_pair_with_next_item(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Each list item is its own logical block for Pattern C balance."""
+        lines = [
+            "- First item mentions $alpha",
+            "- Second item mentions $beta",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [1, 2]
+
+    def test_unbalanced_dollar_in_ordered_list_item(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Ordered list items are checked independently for delimiter balance."""
+        lines = [
+            "1. First step references $foo",
+            "2. Second step references $bar",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [1, 2]
+
+    def test_unbalanced_dollar_in_table_rows_do_not_pair_across_rows(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Each table row is evaluated as its own logical block."""
+        lines = [
+            "| Item | Note |",
+            "|------|------|",
+            "| A    | Uses $foo |",
+            "| B    | Uses $bar |",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [3, 4]
+
+    def test_balanced_pair_across_multiline_paragraph_passes(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Balanced non-currency $ pair split across wrapped paragraph lines should pass."""
+        lines = [
+            "Consider the expression $x + y",
+            "= z$ in this wrapped paragraph.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert violations == []
+
+    def test_unbalanced_multiline_paragraph_flags_offending_line(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Odd number of $ across a wrapped paragraph should flag the unmatched line."""
+        lines = [
+            "This paragraph begins normally",
+            "and mentions an unmatched $token",
+            "before ending without a closing delimiter.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 2
+
+    def test_blank_line_resets_paragraph_balance(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Two separate paragraphs each with one $ must both be flagged as unbalanced."""
+        lines = [
+            "First paragraph with $foo.",
+            "",
+            "Second paragraph with $bar.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [1, 3]
+
+    def test_heading_and_blockquote_unbalanced_dollar(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Headings and blockquotes with unbalanced $ should be flagged."""
+        lines = [
+            "## Pricing with $tier",
+            "",
+            "> Quote mentioning $token",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [1, 3]
+
+
+class TestLegitimateMathAndEscapes:
+    """Tests that legitimate LaTeX math and escaped dollars produce zero false positives."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "The formula is $E = mc^2$ and works cleanly.",
+            "Config lookup has negligible $O(1)$ overhead.",
+            "Angles satisfy $\\alpha + \\beta = \\pi$.",
+            "Sum of terms: $x_1 + x_2 = y$ for all inputs.",
+            "Two formulas $a + b$ and $c + d$ on one line.",
+            "Inline display math $$x^2 + y^2 = z^2$$ in prose.",
+            "Already escaped: \\$1/mo & \\$10/yr pricing.",
+            "Single escaped currency: Total cost is \\$50 USD.",
+            "Three backslashes escape the dollar: \\\\\\$10 stays literal.",
+        ],
+    )
+    def test_valid_math_and_escaped_dollars_pass(
+        self, rule: RuleDollarMathCollision, line: str
+    ) -> None:
+        """Valid LaTeX math and properly escaped dollar signs must not be flagged."""
+        assert rule.check_file([line]) == []
+
+    def test_multiline_display_math_block_ignored(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Multi-line $$ display math blocks (even containing '&' alignment tabs) must pass."""
+        lines = [
+            "Alignment matrix:",
+            "",
+            "$$",
+            "a &= b + c \\\\",
+            "d &= e + f",
+            "$$",
+            "",
+            "Following prose is clean.",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_even_backslash_parity_before_dollar_is_unescaped(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Two backslashes before $ escape the backslash itself, leaving $ unescaped."""
+        lines = ["Literal backslash before currency: \\\\$10 total."]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
+
+
+class TestIgnoredEnvironments:
+    """Tests that code blocks, inline code spans, and HTML regions are strictly ignored."""
+
+    def test_fenced_backtick_code_block_ignored(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Fenced backtick code blocks with $ variables or currency must be ignored."""
+        lines = [
+            "```bash",
+            "price=$10",
+            'echo "$1/mo & $10/yr"',
+            "```",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_nested_four_backtick_code_block_ignored(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Outer 4-backtick block containing inner 3-backtick fences must remain ignored."""
+        lines = [
+            "````markdown",
+            "```bash",
+            "cost=$10",
+            "```",
+            "Still inside outer fence: $1/mo & $10/yr",
+            "````",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_fenced_tilde_code_block_ignored(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Tilde-fenced code blocks (~~~) must be ignored."""
+        lines = [
+            "~~~sh",
+            "echo $HOME $10",
+            "~~~",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_indented_code_block_four_spaces_and_tab_ignored(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Indented code blocks after blank lines or start of file must be ignored."""
+        lines = [
+            "    cost=$10",
+            "    echo $1/mo & $10/yr",
+            "",
+            "Normal paragraph.",
+            "",
+            "\tprice=$99",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_indented_list_continuation_is_still_checked_as_prose(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """A 4-space indented continuation inside a list item is prose, not a code block."""
+        lines = [
+            "- Pricing summary:",
+            "    Includes $1/mo & $10/yr tiers.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 2
+
+    def test_inline_code_spans_single_and_multi_backtick_ignored(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Single- and multi-backtick inline code spans must be ignored."""
+        lines = [
+            "Run `cmd --cost $10 & $20` in your shell.",
+            "Multi-backtick span: ``$1/mo & $10/yr`` stays verbatim.",
+            "Three-backtick span wrapping double backticks: ``` ``$1 & $2`` ``` stays verbatim.",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_malformed_double_backtick_span_exposing_prose_is_detected(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Per CommonMark, `` ``$1 & $2`` `` closes early and leaves $1 & $2 in prose."""
+        lines = ["Broken span (`` ``$1 & $2`` ``) leaks currency into prose."]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
+
+    def test_inline_and_multiline_html_script_style_and_comments_ignored(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Raw HTML tags, <script>, <style>, and HTML comments must be ignored."""
+        lines = [
+            'Inline HTML attribute: <span data-price="$10 & $20">cost</span>.',
+            "Inline script: <script>const x = '$10 & $20';</script> done.",
+            "Inline style: <style>.x::after { content: '$10'; }</style> done.",
+            "Inline comment: <!-- $1/mo & $10/yr --> done.",
+            "<script>",
+            "const price = '$10 & $20';",
+            "</script>",
+            "<style>",
+            ".price::before { content: '$99'; }",
+            "</style>",
+            "<!--",
+            "Commented out: $50 USD",
+            "-->",
+        ]
+        assert rule.check_file(lines) == []
+
+
+class TestFlavorTargetDialects:
+    """Tests for flavor_target option ('commonmark', 'github', 'katex', 'intellij')."""
+
+    def test_commonmark_flavor_suppresses_all_math_collision_checks(self) -> None:
+        """Pure CommonMark has no math extension so MD-MATH-001 produces zero violations."""
+        rule = RuleDollarMathCollision(flavor_target="commonmark")
+        lines = [
+            "- Frictionless $1/mo & $10/yr pricing",
+            "Total cost: $50 USD",
+            "Unbalanced $token here",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_github_flavor_allows_space_padded_non_currency_pair(self) -> None:
+        """GitHub math requires non-space inside delimiters, so '$ a $' is not math."""
+        rule = RuleDollarMathCollision(flavor_target="github", currency_detection=False)
+        lines = ["Symbol $ foo $ used with spaces."]
+        assert rule.check_file(lines) == []
+
+    @pytest.mark.parametrize("flavor", ["katex", "intellij"])
+    def test_strict_flavors_flag_space_padded_dollar_pairs(self, flavor: str) -> None:
+        """Strict TeX parsers (katex/intellij) flag space-padded $ pairs as math collisions."""
+        rule = RuleDollarMathCollision(flavor_target=flavor, currency_detection=False)
+        lines = ["Symbol $ foo $ used with spaces."]
+        violations = rule.check_file(lines)
+
+        assert len(violations) == 1
+        assert violations[0].line_number == 1
