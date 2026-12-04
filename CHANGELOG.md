@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2-rc.0](https://github.com/blunderstone/leap/compare/v1.6.1-rc.0...v1.6.2-rc.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **check-md:** prevent false positives and destructive --fix edits on digit-leading inline LaTeX math ([#100](https://github.com/blunderstone/leap/issues/100)) ([a7e868d](https://github.com/blunderstone/leap/commit/a7e868d59afb62cfe2dee8a07c38c86ca8038397))
+
 ## [1.6.1-rc.0](https://github.com/blunderstone/leap/compare/v1.6.0-rc.0...v1.6.1-rc.0) (2026-12-04)
 
 
