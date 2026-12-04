@@ -197,7 +197,11 @@ scripts/qmd/qmd-refresh          # index plus embeddings, incremental
 scripts/qmd/qmd-refresh --pull   # also fetch model weights, for a first run
 ```
 
-Setup installs a daily background job that does this for you at **06:00 AM** (when you are unlikely to be actively working), so semantic search stays current without anyone remembering to run anything. It logs to `/tmp/qmd-refresh.log` on Unix systems. Skip it with `--no-schedule`, or take an existing one away with `--remove-schedule`.
+Setup installs a daily background job that runs `<resolved-qmd-binary> embed` directly at **06:00 AM** (when you are unlikely to be actively working), so semantic search stays current without anyone remembering to run anything. Scheduling `qmd embed` directly (rather than pointing at a repository-local `qmd-refresh` script) keeps the global schedule independent of any single repository checkout and avoids macOS TCC protected-folder failures because `qmd embed` only reads `~/.cache/qmd`. `scripts/qmd/qmd-refresh` remains available for interactive runs when you want to run both `qmd update` and `qmd embed` together.
+
+On macOS, setup verifies execution right after loading the LaunchAgent via `launchctl kickstart` and checks its exit status, emitting an actionable warning instead of a false checkmark if execution fails. Re-running `qmd-config` checks the health of an existing scheduled job (verifying the target executable exists and checking the last observed exit status) and automatically repairs broken schedules while leaving working hand-edited user schedules untouched.
+
+To keep embedding lag from accumulating silently, both the non-blocking `pre-commit-qmd` hook (after refreshing the full-text index on markdown commits) and the end of `qmd-config` inspect `qmd status` and surface any non-zero pending embedding count. The scheduled job logs to `/tmp/qmd-refresh.log` on Unix systems. Skip scheduling with `--no-schedule`, or remove an existing job (healthy or broken) with `--remove-schedule`.
 
 #### How to change the scheduled time
 
@@ -205,6 +209,7 @@ Depending on your platform, you can customize when this background job runs:
 
 * **macOS (`launchd`):**
   The job is managed by a Launch Agent. Open `~/Library/LaunchAgents/local.qmd.refresh.plist` in your editor, locate the `<key>StartCalendarInterval</key>` block, and modify the `<integer>` value for the `<key>Hour</key>` (and/or Minute):
+
   ```xml
   <key>StartCalendarInterval</key>
   <dict>
@@ -212,7 +217,9 @@ Depending on your platform, you can customize when this background job runs:
     <key>Minute</key><integer>0</integer>
   </dict>
   ```
+
   After saving the file, reload the agent to apply the changes:
+
   ```bash
   launchctl unload ~/Library/LaunchAgents/local.qmd.refresh.plist
   launchctl load ~/Library/LaunchAgents/local.qmd.refresh.plist
@@ -220,16 +227,19 @@ Depending on your platform, you can customize when this background job runs:
 
 * **Linux (`cron`):**
   Open your crontab in edit mode:
+
   ```bash
   crontab -e
   ```
-  Locate the line containing `qmd-refresh` and change the cron schedule. For example, to change it from 6:00 AM (`0 6 * * *`) to 8:30 AM:
+
+  Locate the line tagged `# local.qmd.refresh` (or containing `qmd embed`) and change the cron schedule. For example, to change it from 6:00 AM (`0 6 * * *`) to 8:30 AM:
+
   ```text
-  30 8 * * * PATH=... /path/to/scripts/qmd/qmd-refresh --quiet
+  30 8 * * * PATH=... /path/to/qmd embed # local.qmd.refresh
   ```
 
 * **Windows (Task Scheduler):**
-  The setup script installs the job as a Windows Task Scheduler task named `local.qmd.refresh`.
+  The setup script installs the job as a Windows Task Scheduler task named `local.qmd.refresh` running `<qmd-binary> embed` through Git Bash (`bash.exe -l`).
   To change its trigger time, open the Windows **Task Scheduler** app, find `local.qmd.refresh` in the task list, double-click it, go to the **Triggers** tab, click **Edit**, and set your desired start time.
 
 ### Model downloads behind a TLS-inspecting proxy
@@ -354,3 +364,23 @@ npm install -g --allow-scripts=better-sqlite3,node-llama-cpp,tree-sitter-go,tree
 ```
 
 This forces compilation of the required C++ modules, after which `qmd-config` and semantic searches will execute flawlessly.
+
+### macOS TCC protected folders ("Operation not permitted" / exit 126)
+
+On macOS, Transparency, Consent, and Control (TCC) restricts background `launchd` agents from reading or executing files inside protected user folders (`~/Documents`, `~/Desktop`, `~/Downloads`, and iCloud Drive under `~/Library/Mobile Documents`). Even if your interactive terminal has permission, `launchd` agents do not inherit it and fail with exit code `126` (`Operation not permitted`) in `/tmp/qmd-refresh.log`.
+
+#### Why this happens and how `qmd-config` prevents it
+
+Older setups pointed the LaunchAgent directly at a repository-local `scripts/qmd/qmd-refresh` script, which failed whenever the repository lived under `~/Documents` or iCloud Drive. Current `qmd-config` resolves the global `qmd` binary and schedules `<resolved-qmd-binary> embed` directly, which only reads `~/.cache/qmd` and needs no repository filesystem access or Full Disk Access grants.
+
+#### Resolution
+
+1. **Repair a legacy or broken LaunchAgent:** Re-run `qmd-config`. It inspects the existing plist and `launchctl list` status, detects exit `126` or missing executables, and automatically replaces the broken LaunchAgent while verifying execution with `launchctl kickstart`.
+2. **If `qmd-config` warns that the `qmd` binary itself is inside a TCC-protected folder:** Reinstall `qmd` (or move your global npm prefix) to an unprotected location such as Homebrew (`/opt/homebrew/bin`) or `~/.local/bin`, then re-run `qmd-config`.
+3. **Verify health manually:**
+
+```bash
+launchctl list | grep local.qmd.refresh   # Status column should be 0 (or - before first run)
+cat /tmp/qmd-refresh.log                  # Inspect output from the latest scheduled run
+qmd status                                # Confirm no documents remain pending embedding
+```

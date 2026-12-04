@@ -17,9 +17,9 @@ itself.
 
 | File | Role |
 |------|------|
-| `qmd-config` | Canonical setup script. Derives the project prefix, registers collections, configures MCP clients, wires the pre-commit hook, installs the refresh job, and indexes content. |
-| `pre-commit-qmd` | Canonical pre-commit hook. Refreshes the full-text index when markdown is staged. Bounded and fail-safe: never blocks a commit, and never embeds. |
-| `qmd-refresh` | Brings the index and embeddings up to date. Incremental, and safe to run on a schedule. |
+| `qmd-config` | Canonical setup script. Derives the project prefix, registers collections, configures MCP clients, wires the pre-commit hook, installs/verifies/repairs the embed-only refresh job, indexes content, and highlights pending embeddings. |
+| `pre-commit-qmd` | Canonical pre-commit hook. Refreshes the full-text index when markdown is staged and surfaces any non-zero pending embedding count from `qmd status`. Bounded and fail-safe: never blocks a commit, and never runs `qmd embed`. |
+| `qmd-refresh` | Interactive helper that brings the full-text index and embeddings up to date (`qmd update` + `qmd embed`). |
 | `qmd-config.wrapper` | Template installed into a consuming repo as `utils/qmd/qmd-config`. |
 | `pre-commit-qmd.wrapper` | Template installed into a consuming repo as `.githooks/pre-commit-qmd`. |
 | `tests/qmd-config.test.sh` | Behavioral verification for `qmd-config` (collection prefixes, wrappers, collisions, scheduling, and repository layouts). Needs no qmd install and has no side effects. |
@@ -53,14 +53,27 @@ inside a submodule whose own git toplevel differs from the repository being conf
 
 ## Design notes
 
-**Embedding is excluded from the pre-commit hook.** It needs model weights that QMD downloads
-separately, takes minutes on a large index, and stalls when those weights are absent, so running
-it per commit would hold every markdown commit open. The hook refreshes only the full-text
-index; `qmd-refresh` and the scheduled job handle embeddings.
+**Embedding is excluded from the pre-commit hook, but lag is surfaced.** Embedding needs model
+weights that QMD downloads separately, takes minutes on a large index, and stalls when those
+weights are absent, so running it per commit would hold every markdown commit open. The hook
+refreshes only the full-text index and then runs a fast, strictly bounded (5-second), fail-safe
+`qmd status` check to print a non-blocking notice whenever pending embeddings are greater than
+zero.
 
-**The scheduled job sets `PATH` explicitly.** Scheduled jobs do not read a shell profile, so a
-`qmd` installed under a global npm prefix would otherwise not be found, and the job would run
-and silently do nothing.
+**The scheduled job runs `<resolved-qmd-binary> embed` directly and sets `PATH` explicitly.** Scheduling
+the resolved `qmd` binary directly rather than a repository-local `qmd-refresh` script keeps the
+machine-global schedule independent of any single repository checkout and avoids macOS TCC
+protected-folder failures (`Operation not permitted` / exit `126`) because `qmd embed` only reads
+`~/.cache/qmd`. Scheduled jobs do not read a shell profile, so `PATH` is set explicitly so `qmd`
+and `node` are always found.
+
+**Install-time verification and observed-health auto-repair.** On macOS, `qmd-config` warns if the
+resolved `qmd` binary itself resides in a TCC-protected folder and verifies execution after
+`launchctl load` via `launchctl kickstart` + `launchctl list` before reporting success. Re-running
+`qmd-config` separates schedule existence (`schedule_exists`) from observed health
+(`schedule_healthy`): broken schedules (missing/non-executable target or non-zero exit status) are
+repaired automatically and remain removable via `--remove-schedule` / `--uninstall`, while working
+hand-edited user schedules are preserved untouched.
 
 **Shared collections are registered once.** `leap` and `leap-*` are unprefixed and belong to a
 single owner repository, because every participating repository contains a copy of the same
@@ -88,6 +101,6 @@ run under Git for Windows (Git Bash / MSYS2):
 - `MSYS2_ARG_CONV_EXCL='*'` is scoped strictly to `qmd context add` and `schtasks` invocations so
   bare `/` URIs and Windows slash flags pass verbatim without disabling POSIX-to-Windows path
   conversion for filesystem paths.
-- Windows scheduled refresh invokes `qmd-refresh --quiet` via dynamically located Git `bash.exe -l`
-  rather than PowerShell, avoiding Windows ShellExecute prompts on the extensionless bash script and
+- Windows scheduled refresh invokes `<resolved-qmd-binary> embed` via dynamically located Git `bash.exe -l`
+  rather than PowerShell, avoiding Windows ShellExecute prompts on extensionless shims and
   `schtasks` quote mangling on paths containing spaces.
