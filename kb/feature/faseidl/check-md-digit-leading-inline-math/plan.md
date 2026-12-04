@@ -87,10 +87,10 @@ This plan resolves issue #99 (`MD-MATH-001` false positives and destructive `--f
 
 ### Success Criteria
 
-- [ ] Inline math flanking and digit-leading classification helpers are implemented in `RuleDollarMathCollision` (`check-md/src/check_md/rules.py`) with Google-style docstrings and concise inline comments.
-- [ ] All issue #99 reproduction cases (Cases 1–3) produce zero `MD-MATH-001` violations.
-- [ ] All genuine currency cases (single, multi-currency, `&` collisions, mixed currency + inline math, and adversarial boundary cases) are detected accurately.
-- [ ] Phase 1 tests pass with 90%+ coverage on new/modified code and zero regressions in existing `check-md` tests.
+- [x] Inline math flanking and digit-leading classification helpers are implemented in `RuleDollarMathCollision` (`check-md/src/check_md/rules.py`) with Google-style docstrings and concise inline comments.
+- [x] All issue #99 reproduction cases (Cases 1–3) produce zero `MD-MATH-001` violations.
+- [x] All genuine currency cases (single, multi-currency, `&` collisions, mixed currency + inline math, and adversarial boundary cases) are detected accurately.
+- [x] Phase 1 tests pass with 90%+ coverage on new/modified code and zero regressions in existing `check-md` tests.
 
 ### Explicitly Deferred
 
