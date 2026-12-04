@@ -234,6 +234,16 @@ class _CodeFenceTracker:
     fences whenever subsequent content exits the enclosing list container.
     """
 
+    __slots__ = (
+        "list_indents",
+        "in_fenced_code",
+        "fence_char",
+        "fence_len",
+        "fence_container_col",
+        "in_indented_code",
+        "prev_blank",
+    )
+
     def __init__(self) -> None:
         self.list_indents: list[int] = []
         self.in_fenced_code: bool = False
@@ -260,6 +270,33 @@ class _CodeFenceTracker:
         self.fence_len = 0
         self.fence_container_col = 0
 
+    def _step_in_fenced_code(self, indent_col: int, rest: str) -> _LineKind | None:
+        """Handle a line while inside an open fenced code block.
+
+        Returns ``FENCE_BODY`` or ``FENCE_CLOSE`` when the line belongs to the
+        active fence, or ``None`` if an unclosed indented fence ended because the
+        line outdented past ``fence_container_col`` and must be re-classified.
+        """
+        if not rest:
+            self.prev_blank = False
+            return _LineKind.FENCE_BODY
+
+        # Unclosed indented fence ends when a non-blank line exits its list container
+        if self.fence_container_col > 0 and indent_col < self.fence_container_col:
+            self._close_fence()
+            return None
+
+        max_close_col = self.fence_container_col + _MAX_FENCE_RELATIVE_INDENT
+        if self.fence_container_col <= indent_col <= max_close_col and _match_fence_close(
+            rest, self.fence_char, self.fence_len
+        ):
+            self._close_fence()
+            self.prev_blank = False
+            return _LineKind.FENCE_CLOSE
+
+        self.prev_blank = False
+        return _LineKind.FENCE_BODY
+
     def step(self, raw_line: str) -> _LineKind:
         """Advance tracker state for one Markdown line and return its classification.
 
@@ -274,23 +311,9 @@ class _CodeFenceTracker:
         indent_col, rest = _leading_indent_columns(text)
 
         if self.in_fenced_code:
-            if not rest:
-                self.prev_blank = False
-                return _LineKind.FENCE_BODY
-
-            # Unclosed indented fence ends when a non-blank line exits its list container
-            if self.fence_container_col > 0 and indent_col < self.fence_container_col:
-                self._close_fence()
-            else:
-                max_close_col = self.fence_container_col + _MAX_FENCE_RELATIVE_INDENT
-                if self.fence_container_col <= indent_col <= max_close_col and _match_fence_close(
-                    rest, self.fence_char, self.fence_len
-                ):
-                    self._close_fence()
-                    self.prev_blank = False
-                    return _LineKind.FENCE_CLOSE
-                self.prev_blank = False
-                return _LineKind.FENCE_BODY
+            fenced_kind = self._step_in_fenced_code(indent_col, rest)
+            if fenced_kind is not None:
+                return fenced_kind
 
         if not rest:
             self.mark_blank()
@@ -309,11 +332,10 @@ class _CodeFenceTracker:
                 self.in_indented_code = True
                 self.prev_blank = False
                 return _LineKind.INDENTED_CODE
-            self.in_indented_code = False
-            self.prev_blank = False
+            self.mark_non_blank()
             return _LineKind.NORMAL
 
-        self.in_indented_code = False
+        self.mark_non_blank()
 
         # CommonMark Section 4.5: opening code fence within 0-3 spaces of container column
         fence_open = _match_fence_open(rest)
@@ -321,18 +343,23 @@ class _CodeFenceTracker:
             self.in_fenced_code = True
             self.fence_char, self.fence_len = fence_open
             self.fence_container_col = container_col
-            self.prev_blank = False
             return _LineKind.FENCE_OPEN
 
         # CommonMark Section 5.2: list item marker within 0-3 spaces of container column
         list_content_col = _parse_list_marker_content_col(indent_col, rest)
         if list_content_col is not None:
             self.list_indents.append(list_content_col)
-            self.prev_blank = False
             return _LineKind.LIST_ITEM
 
-        self.prev_blank = False
         return _LineKind.NORMAL
+
+
+_FENCE_CONSUMED_KINDS: frozenset[_LineKind] = frozenset(
+    {_LineKind.FENCE_BODY, _LineKind.FENCE_CLOSE}
+)
+_PROSE_BREAK_KINDS: frozenset[_LineKind] = frozenset(
+    {_LineKind.BLANK, _LineKind.FENCE_OPEN, _LineKind.INDENTED_CODE}
+)
 
 
 class Rule(ABC):
@@ -1601,7 +1628,7 @@ class RuleDollarMathCollision(Rule):
 
             if tracker.in_fenced_code:
                 kind = tracker.step(text)
-                if kind in (_LineKind.FENCE_BODY, _LineKind.FENCE_CLOSE):
+                if kind in _FENCE_CONSUMED_KINDS:
                     continue
                 # Unclosed indented fence exited its list container; re-process line normally
                 text_for_inline = text
@@ -1628,7 +1655,7 @@ class RuleDollarMathCollision(Rule):
                 text_for_inline = text
                 kind = tracker.step(text)
 
-            if kind in (_LineKind.BLANK, _LineKind.FENCE_OPEN, _LineKind.INDENTED_CODE):
+            if kind in _PROSE_BREAK_KINDS:
                 flush_block()
                 continue
 

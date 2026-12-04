@@ -692,6 +692,32 @@ class TestIndentedFencedCodeBlocks:
         assert fixed[5] == "  - Summary costs \\$15.\r\n"
         assert rule.check_file(fixed) == []
 
+    def test_commonmark_list_marker_variants_and_deep_paragraph_continuation(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Tab-after-marker, empty items, 5+ space markers, HRs, and deep wraps work per spec."""
+        lines = [
+            "-\tTab-separated list item:",
+            "    ```yaml",
+            "    key: ${{ secrets.API_KEY }}",
+            "    ```",
+            "-",
+            "  ```bash",
+            '  echo "${{ github.sha }}"',
+            "  ```",
+            "-     indented-start item",
+            "  ```sh",
+            "  echo $TOKEN",
+            "  ```",
+            "* * *",
+            "",
+            "- Paragraph item",
+            "      deeply wrapped continuation without blank costs $40.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [16]
+
 
 class TestFlavorTargetDialects:
     """Tests for flavor_target option ('commonmark', 'github', 'katex', 'intellij')."""
