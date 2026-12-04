@@ -57,7 +57,7 @@ make_mock_qmd() {
   mkdir -p "$bin_dir"
   cat > "$bin_dir/qmd" <<MOCK_EOF
 #!/usr/bin/env bash
-printf '%s\n' "\$*" > "$marker"
+printf '%s\n' "\$*" >> "$marker"
 exit 0
 MOCK_EOF
   chmod +x "$bin_dir/qmd"
@@ -81,7 +81,7 @@ set -e
 
 assert_exit_code "hook exits 0 on success" 0 "$rc1" "$out1"
 assert_exists "qmd update marker created" "$MARKER_OK"
-assert_equals "qmd called with update" "update" "$(cat "$MARKER_OK" 2>/dev/null || true)"
+assert_contains "qmd called with update" "$(cat "$MARKER_OK" 2>/dev/null || true)" "update"
 assert_contains "prints index updated" "$out1" "qmd: index updated."
 leftover_ok="$(ls -A "$TMP_OK" 2>/dev/null || true)"
 assert_equals "temp log cleaned up on success" "" "$leftover_ok"
@@ -221,6 +221,106 @@ set -e
 
 assert_exit_code "hook exits 0 when TMPDIR is unset" 0 "$rc6" "$out6"
 assert_exists "qmd update ran when TMPDIR is unset" "$MARKER_NOTMP"
+
+# ---- Test 7: surfaces pending embedding counts from qmd status -------------
+
+echo "Test 7: surfaces non-zero pending embedding counts from qmd status (including ANSI)"
+MOCK_PEND_BIN="$WORK/mock-pend-bin"
+mkdir -p "$MOCK_PEND_BIN"
+cat > "$MOCK_PEND_BIN/qmd" <<'MOCK_EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "status" ]; then
+  printf '%b\n' "${MOCK_STATUS_OUTPUT:-}"
+  exit "${MOCK_STATUS_RC:-0}"
+fi
+exit 0
+MOCK_EOF
+chmod +x "$MOCK_PEND_BIN/qmd"
+
+TMP_PEND="$WORK/tmp-pend"
+mkdir -p "$TMP_PEND"
+r7="$(make_staged_repo repo-pend "notes.md")"
+
+set +e
+out7a=$(cd "$r7" && TMPDIR="$TMP_PEND" PATH="$MOCK_PEND_BIN:$OLD_PATH" \
+  MOCK_STATUS_OUTPUT='QMD Status\nDocuments\n  Total: 50 files indexed\n  \033[33mPending:  14 need embedding\033[0m (run '\''qmd embed'\'')' \
+  bash "$HOOK_SCRIPT" 2>&1)
+rc7a=$?
+set -e
+assert_exit_code "hook exits 0 with ANSI pending embeddings" 0 "$rc7a" "$out7a"
+assert_contains "surfaces pending count 14 from ANSI qmd status" "$out7a" "14"
+assert_contains "mentions pending embedding in notice" "$out7a" "pending embedding"
+assert_contains "suggests running qmd embed" "$out7a" "qmd embed"
+assert_equals "cleans up all temp logs after status check" "" "$(ls -A "$TMP_PEND" 2>/dev/null || true)"
+
+set +e
+out7b=$(cd "$r7" && TMPDIR="$TMP_PEND" PATH="$MOCK_PEND_BIN:$OLD_PATH" \
+  MOCK_STATUS_OUTPUT='Note: 3 documents need embedding. Run qmd embed to update.' \
+  bash "$HOOK_SCRIPT" 2>&1)
+rc7b=$?
+set -e
+assert_exit_code "hook exits 0 with alternate pending wording" 0 "$rc7b" "$out7b"
+assert_contains "surfaces pending count 3 from alternate wording" "$out7b" "3"
+assert_contains "mentions pending embedding for alternate wording" "$out7b" "pending embedding"
+
+# ---- Test 8: silent when pending count is 0 or absent ----------------------
+
+echo "Test 8: silent when pending count is 0 or omitted from qmd status"
+set +e
+out8a=$(cd "$r7" && TMPDIR="$TMP_PEND" PATH="$MOCK_PEND_BIN:$OLD_PATH" \
+  MOCK_STATUS_OUTPUT='QMD Status\n  Pending: 0 need embedding' \
+  bash "$HOOK_SCRIPT" 2>&1)
+rc8a=$?
+set -e
+assert_exit_code "hook exits 0 when pending is 0" 0 "$rc8a" "$out8a"
+assert_absent "no pending notice when pending is 0" "$out8a" "pending embedding"
+
+set +e
+out8b=$(cd "$r7" && TMPDIR="$TMP_PEND" PATH="$MOCK_PEND_BIN:$OLD_PATH" \
+  MOCK_STATUS_OUTPUT='QMD Status\nDocuments\n  Total: 10 files indexed\n  Vectors: 40 embedded' \
+  bash "$HOOK_SCRIPT" 2>&1)
+rc8b=$?
+set -e
+assert_exit_code "hook exits 0 when pending line omitted" 0 "$rc8b" "$out8b"
+assert_absent "no pending notice when pending line omitted" "$out8b" "pending embedding"
+
+# ---- Test 9: fail-safe when qmd status fails or times out ------------------
+
+echo "Test 9: non-blocking and silent when qmd status fails or times out"
+set +e
+out9a=$(cd "$r7" && TMPDIR="$TMP_PEND" PATH="$MOCK_PEND_BIN:$OLD_PATH" \
+  MOCK_STATUS_RC=1 MOCK_STATUS_OUTPUT='Error: database busy' \
+  bash "$HOOK_SCRIPT" 2>&1)
+rc9a=$?
+set -e
+assert_exit_code "hook exits 0 when qmd status fails" 0 "$rc9a" "$out9a"
+assert_contains "still reports index updated when qmd status fails" "$out9a" "qmd: index updated."
+assert_absent "no spurious pending notice on qmd status failure" "$out9a" "pending embedding"
+assert_equals "cleans up temp log on qmd status failure" "" "$(ls -A "$TMP_PEND" 2>/dev/null || true)"
+
+MOCK_SLOW_BIN="$WORK/mock-slow-status-bin"
+mkdir -p "$MOCK_SLOW_BIN"
+cat > "$MOCK_SLOW_BIN/qmd" <<'MOCK_EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "status" ]; then
+  sleep 5
+  echo "  Pending: 99 need embedding"
+  exit 0
+fi
+exit 0
+MOCK_EOF
+chmod +x "$MOCK_SLOW_BIN/qmd"
+
+set +e
+out9b=$(cd "$r7" && TMPDIR="$TMP_PEND" PATH="$MOCK_SLOW_BIN:$OLD_PATH" \
+  QMD_STATUS_TIMEOUT=1 \
+  bash "$HOOK_SCRIPT" 2>&1)
+rc9b=$?
+set -e
+assert_exit_code "hook exits 0 when qmd status times out" 0 "$rc9b" "$out9b"
+assert_contains "still reports index updated when qmd status times out" "$out9b" "qmd: index updated."
+assert_absent "no pending notice when qmd status times out" "$out9b" "pending embedding"
+assert_equals "cleans up temp log on qmd status timeout" "" "$(ls -A "$TMP_PEND" 2>/dev/null || true)"
 
 # ---- summary ---------------------------------------------------------------
 

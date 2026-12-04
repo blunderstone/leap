@@ -125,7 +125,7 @@ MARKER_HOOK="$WORK/pre-commit.marker"
 mkdir -p "$MOCK_HOOK_BIN"
 cat > "$MOCK_HOOK_BIN/qmd" <<MOCK_EOF
 #!/usr/bin/env bash
-printf '%s\n' "\$*" > "$MARKER_HOOK"
+printf '%s\n' "\$*" >> "$MARKER_HOOK"
 exit 0
 MOCK_EOF
 chmod +x "$MOCK_HOOK_BIN/qmd"
@@ -143,7 +143,7 @@ set -e
 
 assert_exit_code "pre-commit-qmd exits 0 on Windows Git Bash" 0 "$rc_hook" "$out_hook"
 assert_exists "pre-commit-qmd created marker via qmd update" "$MARKER_HOOK"
-assert_equals "pre-commit-qmd invoked qmd update" "update" "$(cat "$MARKER_HOOK" 2>/dev/null || true)"
+assert_contains "pre-commit-qmd invoked qmd update" "$(cat "$MARKER_HOOK" 2>/dev/null || true)" "update"
 assert_contains "pre-commit-qmd reports index updated" "$out_hook" "qmd: index updated."
 
 # ---- Test 3: Live schtasks registration, execution, and cleanup ------------

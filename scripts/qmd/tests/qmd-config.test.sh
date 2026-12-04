@@ -1234,6 +1234,52 @@ assert_exit_code "failing schtasks --uninstall exits 0" 0 "$rc_20c_un" "$out_20c
 assert_contains "failing schtasks --uninstall invokes /delete" "$sch_log_20c_un" "ARGS=/delete /tn local.qmd.refresh.test /f"
 assert_absent "failing schtasks --uninstall does not claim none installed" "$out_20c_un" "none installed"
 
+# ---- Test 21: qmd-config surfaces pending embedding counts from qmd status --
+
+echo "Test 21: qmd-config surfaces pending embedding counts from qmd status"
+MOCK_STATUS_BIN="$WORK/mock-status-bin"
+mkdir -p "$MOCK_STATUS_BIN"
+cat > "$MOCK_STATUS_BIN/qmd" <<'MOCK_EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "status" ]; then
+  printf '%b\n' "${MOCK_QMD_STATUS_OUTPUT:-}"
+  exit 0
+fi
+exit 0
+MOCK_EOF
+chmod +x "$MOCK_STATUS_BIN/qmd"
+
+r_stat=$(make_repo status-pending-repo "https://github.com/example-org/status-app.git")
+
+echo "Test 21a: warns clearly when qmd status reports pending embeddings"
+set +e
+out_21a=$(
+  PATH="$MOCK_STATUS_BIN:$OLD_PATH" \
+  QMD_REFRESH_LOG="$WORK/status-pending.log" \
+  MOCK_QMD_STATUS_OUTPUT='QMD Status\nDocuments\n  Total: 25 files indexed\n  \033[33mPending:  9 need embedding\033[0m (run '\''qmd embed'\'')' \
+  "$r_stat/utils/qmd/qmd-config" --no-schedule 2>&1
+)
+rc_21a=$?
+set -e
+assert_exit_code "qmd-config exits 0 with pending embeddings" 0 "$rc_21a" "$out_21a"
+assert_contains "displays qmd status output verbatim" "$out_21a" "Total: 25 files indexed"
+assert_contains "warns with pending embedding count 9" "$out_21a" "9 document(s) still pending embedding"
+assert_contains "suggests qmd embed in pending warning" "$out_21a" "qmd embed"
+assert_contains "references refresh log in pending warning" "$out_21a" "$WORK/status-pending.log"
+
+echo "Test 21b: no pending warning when qmd status shows zero pending embeddings"
+set +e
+out_21b=$(
+  PATH="$MOCK_STATUS_BIN:$OLD_PATH" \
+  MOCK_QMD_STATUS_OUTPUT='QMD Status\nDocuments\n  Total: 25 files indexed\n  Vectors: 120 embedded' \
+  "$r_stat/utils/qmd/qmd-config" --no-schedule 2>&1
+)
+rc_21b=$?
+set -e
+assert_exit_code "qmd-config exits 0 with zero pending embeddings" 0 "$rc_21b" "$out_21b"
+assert_contains "displays qmd status output when zero pending" "$out_21b" "Vectors: 120 embedded"
+assert_absent "no pending embedding warning when zero pending" "$out_21b" "still pending embedding"
+
 # ---- summary ----------------------------------------------------------------
 
 echo ""
