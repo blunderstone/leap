@@ -751,12 +751,18 @@ done
 SYM_TCC_BIN="$WORK/symlink-to-tcc-bin"
 mkdir -p "$SYM_TCC_BIN"
 ln -sf "$HOME/Documents/bin/qmd" "$SYM_TCC_BIN/qmd"
-set +e
-out_sym_tcc=$(run_launchd_config "$SYM_TCC_BIN" "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" 0 0 "" "$WORK/launchd-sym.log")
-rc_sym_tcc=$?
-set -e
-assert_exit_code "symlink to TCC path does not abort qmd-config" 0 "$rc_sym_tcc" "$out_sym_tcc"
-assert_contains "TCC warning emitted for symlink pointing into ~/Documents" "$out_sym_tcc" "TCC"
+# Windows Git Bash (MSYS2) defaults to copying files on `ln -s` when native symlinks
+# are unavailable; run the symlink-target assertion only when a real symlink was created.
+if [ -L "$SYM_TCC_BIN/qmd" ]; then
+  set +e
+  out_sym_tcc=$(run_launchd_config "$SYM_TCC_BIN" "PID\tStatus\tLabel\n-\t0\tlocal.qmd.refresh.test\n" 0 0 "" "$WORK/launchd-sym.log")
+  rc_sym_tcc=$?
+  set -e
+  assert_exit_code "symlink to TCC path does not abort qmd-config" 0 "$rc_sym_tcc" "$out_sym_tcc"
+  assert_contains "TCC warning emitted for symlink pointing into ~/Documents" "$out_sym_tcc" "TCC"
+else
+  echo "  skip symlink TCC check (host filesystem did not create a POSIX symlink)"
+fi
 
 echo "Test 16c: launchd verification warns on exit 126 (TCC) and omits checkmark"
 LAUNCHD_LOG_C="$WORK/launchd-c.log"
@@ -999,8 +1005,10 @@ assert_contains "missing target dry-run reports action=repair" "$out_18c_dry" "S
 out_18c_awk_dry=$(run_launchd_existing "PID\tStatus\tLabel\n-\t-\tlocal.qmd.refresh.test\n" "" "/nonexistent/PlistBuddy" --dry-run)
 assert_contains "missing target dry-run with awk fallback reports action=repair" "$out_18c_awk_dry" "SCHEDULE mechanism=launchd action=repair"
 
+# Avoid a `#!` shebang here: MSYS2 on Windows treats any file starting with `#!`
+# as executable (`-x`) on NTFS even after `chmod -x`.
 NONEXEC_BIN="$WORK/nonexec-qmd"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$NONEXEC_BIN"
+printf 'not an executable binary\n' > "$NONEXEC_BIN"
 chmod -x "$NONEXEC_BIN"
 write_test_plist "$NONEXEC_BIN" "embed" "nonexec-target"
 set +e
