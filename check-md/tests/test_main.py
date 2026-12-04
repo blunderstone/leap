@@ -19,8 +19,11 @@ limitations under the License.
 """
 
 import re
+import runpy
 import subprocess
 import sys
+
+import pytest
 
 
 def strip_ansi(text: str) -> str:
@@ -52,3 +55,18 @@ def test_main_module_execution() -> None:
     # Should contain key CLI options
     assert "--fix" in stdout, "Help should mention --fix option"
     assert "--format" in stdout, "Help should mention --format option"
+
+
+def test_main_module_in_process_invokes_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Running check_md.__main__ in-process should invoke check_md.cli.app only as __main__."""
+    import check_md.__main__  # noqa: F401 - exercises non-__main__ import branch
+
+    # Remove cached submodule before runpy so run_module runs cleanly without RuntimeWarning
+    monkeypatch.delitem(sys.modules, "check_md.__main__", raising=False)
+
+    called: list[bool] = []
+    monkeypatch.setattr("check_md.cli.app", lambda: called.append(True))
+
+    # Executing package as __main__ should invoke app()
+    runpy.run_module("check_md", run_name="__main__")
+    assert called == [True]
