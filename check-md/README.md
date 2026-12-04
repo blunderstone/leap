@@ -352,7 +352,7 @@ Prevent unescaped literal dollar signs (`$`) in prose, lists, and tables from tr
 #### Valid Use Cases (Ignored Automatically)
 
 - **Legitimate inline & display LaTeX math:** `$E = mc^2$`, `$O(1)$`, `$\alpha + \beta$`, `$$x^2 + y^2 = z^2$$`
-- **Code environments:** Fenced code blocks (` ``` ` / `~~~`), indented code blocks, and single/multi-backtick inline code spans
+- **Code environments:** Fenced code blocks (` ``` ` / `~~~`, including CommonMark list-indented and nested fences), indented code blocks, and single/multi-backtick inline code spans
 - **Raw HTML:** `<script>`, `<style>`, HTML comments, and inline HTML tags
 - **Already-escaped dollars:** `\$10`
 
@@ -403,7 +403,7 @@ Checks start-of-line metadata headers (including optional list bullets and YAML 
 #### Valid Use Cases (Ignored Automatically)
 
 - **Template placeholders & empty values:** `[YYYY-MM-DD]`, `[Date]`, `<YYYY-MM-DD>`, `YYYY-MM-DD`, and blank values
-- **Code blocks:** Fenced code blocks (` ``` ` / `~~~`, including nested fences) and 4-space/tab indented code blocks
+- **Code blocks:** Fenced code blocks (` ``` ` / `~~~`, including CommonMark list-indented and nested fences) and 4-space/tab indented code blocks
 - **Free-form prose:** Inline sentences mentioning `Date:` or `Updated:` mid-sentence
 - **Ignore comments:** All `check-md-ignore*` HTML comment directives
 
