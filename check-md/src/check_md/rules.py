@@ -1516,6 +1516,22 @@ class RuleDollarMathCollision(Rule):
     INLINE_HTML_TAG_PATTERN = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?/?>")
     CURRENCY_AFTER_DOLLAR_PATTERN = re.compile(r"\d+[\w.,/]*")
 
+    # Patterns for classifying tight digit-leading inline math spans ($...$)
+    _LATEX_TEXT_MACRO_PATTERN = re.compile(
+        r"\\(?:text|mathrm|textbf|textit|mathsf|mathtt)\{[^{}]*\}"
+    )
+    _CURRENCY_BILLING_SUFFIX_PATTERN = re.compile(
+        r"/\s*(?:mo|yr|month|year|wk|week|day|hr|hour|user|seat)s?\b",
+        re.IGNORECASE,
+    )
+    _LATEX_SYNTAX_PATTERN = re.compile(r"\\(?:[A-Za-z]+|[%,;:! ])|[\^_]")
+    _PURE_NUMERIC_MATH_PATTERN = re.compile(
+        r"^\d+(?:\.\d+)?(?:\s*[,;]\s*\d+(?:\.\d+)?)*$"
+    )
+    _MATH_OPERATOR_PATTERN = re.compile(r"[=<>+\-*/:]")
+    _PROSE_WORD_PATTERN = re.compile(r"[A-Za-z]{2,}")
+    _DANGLING_MATH_ENDINGS = frozenset({",", ";", "+", "-", "*", "/", "=", "<", ">", ":"})
+
     # Mapping of raw multi-line HTML openers to (token_key, close_pattern)
     _RAW_HTML_REGIONS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
         ("-->", COMMENT_OPEN_PATTERN, COMMENT_CLOSE_PATTERN),
@@ -1808,6 +1824,124 @@ class RuleDollarMathCollision(Rule):
             pos += 1
         return None
 
+    def _can_open_inline_math(
+        self, prose_block: list[_ProseLine], block_idx: int, col: int
+    ) -> bool:
+        """Return True if ``$`` at ``(block_idx, col)`` satisfies Pandoc/GFM opening flanking.
+
+        Per Pandoc/GFM inline math rules, an opening ``$`` must be followed immediately
+        by a non-whitespace character on the same line.
+        """
+        masked = prose_block[block_idx].masked_line
+        return col + 1 < len(masked) and not masked[col + 1].isspace()
+
+    def _can_close_inline_math(
+        self, prose_block: list[_ProseLine], block_idx: int, col: int
+    ) -> bool:
+        """Return True if ``$`` at ``(block_idx, col)`` satisfies Pandoc/GFM closing flanking.
+
+        Per Pandoc/GFM inline math rules, a closing ``$`` must be preceded immediately
+        by a non-whitespace character and must not be followed immediately by an ASCII
+        digit (which rejects multi-currency sequences such as ``$15–$79+/mo``).
+        """
+        masked = prose_block[block_idx].masked_line
+        if col <= 0 or masked[col - 1].isspace():
+            return False
+        return not (col + 1 < len(masked) and masked[col + 1].isdigit())
+
+    @staticmethod
+    def _has_balanced_delimiters(text: str) -> bool:
+        """Return True if unescaped ``()``, ``[]``, and ``{}`` delimiters are balanced.
+
+        Rejects currency fragments that accidentally abut math delimiters (such as
+        ``10(`` in ``$10($x = 1$)``) while skipping backslash-escaped delimiters.
+        """
+        matching_open = {")": "(", "]": "[", "}": "{"}
+        openers = frozenset(matching_open.values())
+        stack: list[str] = []
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch in openers:
+                stack.append(ch)
+            elif ch in matching_open:
+                if not stack or stack[-1] != matching_open[ch]:
+                    return False
+                stack.pop()
+            i += 1
+        return not stack
+
+    def _is_digit_leading_inline_math(self, span_text: str) -> bool:
+        """Classify whether a tight digit-leading ``$...$`` span is legitimate inline math.
+
+        Rejects unbalanced delimiters, dangling trailing operators/punctuation, and
+        currency billing suffixes outside LaTeX text macros, then accepts spans with
+        LaTeX commands/scripts, pure numeric/tuple sequences, or clean math-operator
+        expressions without multi-letter prose words.
+        """
+        if not self._has_balanced_delimiters(span_text):
+            return False
+
+        if span_text[-1] in self._DANGLING_MATH_ENDINGS:
+            return False
+
+        # Strip \text{...}-style macros so unit labels (e.g., \text{ pts}) do not
+        # trigger currency billing-suffix or natural-language prose disqualifiers.
+        without_text_macros = self._LATEX_TEXT_MACRO_PATTERN.sub(" ", span_text)
+        if self._CURRENCY_BILLING_SUFFIX_PATTERN.search(without_text_macros):
+            return False
+
+        if self._LATEX_SYNTAX_PATTERN.search(span_text):
+            return True
+
+        if self._PURE_NUMERIC_MATH_PATTERN.match(span_text):
+            return True
+
+        return bool(
+            self._MATH_OPERATOR_PATTERN.search(without_text_macros)
+            and not self._PROSE_WORD_PATTERN.search(without_text_macros)
+        )
+
+    def _find_protected_inline_math_dollars(
+        self,
+        prose_block: list[_ProseLine],
+        block_dollars: list[tuple[int, int]],
+    ) -> set[tuple[int, int]]:
+        """Identify opening/closing ``$`` positions of legitimate paired inline math spans.
+
+        Scans adjacent unescaped ``$`` pairs left-to-right using Pandoc/GFM flanking
+        rules. Excludes any span containing ``&`` so Pattern A keeps highest priority,
+        and classifies digit-leading spans via ``_is_digit_leading_inline_math()``.
+        """
+        protected: set[tuple[int, int]] = set()
+        idx = 0
+        count = len(block_dollars)
+
+        while idx + 1 < count:
+            start_bidx, start_col = block_dollars[idx]
+            end_bidx, end_col = block_dollars[idx + 1]
+            if self._can_open_inline_math(prose_block, start_bidx, start_col) and (
+                self._can_close_inline_math(prose_block, end_bidx, end_col)
+            ):
+                span_text = self._extract_block_span(
+                    prose_block, start_bidx, start_col, end_bidx, end_col
+                )
+                if span_text and "&" not in span_text:
+                    if not span_text[0].isdigit() or self._is_digit_leading_inline_math(
+                        span_text
+                    ):
+                        protected.add((start_bidx, start_col))
+                        protected.add((end_bidx, end_col))
+                        idx += 2
+                        continue
+            idx += 1
+
+        return protected
+
     def _find_block_offenses(
         self, prose_block: list[_ProseLine]
     ) -> tuple[dict[int, tuple[str, str]], dict[int, set[int]]]:
@@ -1822,6 +1956,14 @@ class RuleDollarMathCollision(Rule):
             for col in prose_line.dollar_positions
         ]
         if not block_dollars:
+            return {}, {}
+
+        # Protect legitimate paired inline math spans before currency/parity checks
+        protected_dollars = self._find_protected_inline_math_dollars(
+            prose_block, block_dollars
+        )
+        active_dollars = [d for d in block_dollars if d not in protected_dollars]
+        if not active_dollars:
             return {}, {}
 
         # Priority order per line: Pattern A > Pattern B > strict-flavor > Pattern C
@@ -1839,9 +1981,9 @@ class RuleDollarMathCollision(Rule):
 
         # Compute consecutive delimiter spans once for Pattern A and strict-flavor checks
         paired_spans: list[tuple[int, int, int, int, str]] = []
-        for pair_idx in range(0, len(block_dollars) - 1, 2):
-            start_bidx, start_col = block_dollars[pair_idx]
-            end_bidx, end_col = block_dollars[pair_idx + 1]
+        for pair_idx in range(0, len(active_dollars) - 1, 2):
+            start_bidx, start_col = active_dollars[pair_idx]
+            end_bidx, end_col = active_dollars[pair_idx + 1]
             span_text = self._extract_block_span(
                 prose_block, start_bidx, start_col, end_bidx, end_col
             )
@@ -1862,12 +2004,11 @@ class RuleDollarMathCollision(Rule):
                 "may trigger inline math mode"
             )
             hint = "Escape currency '$' as '\\$'"
-            for block_idx, prose_line in enumerate(prose_block):
-                for col in prose_line.dollar_positions:
-                    if self.CURRENCY_AFTER_DOLLAR_PATTERN.match(
-                        prose_line.masked_line, col + 1
-                    ):
-                        record_offense(block_idx, col, msg, hint)
+            for block_idx, col in active_dollars:
+                if self.CURRENCY_AFTER_DOLLAR_PATTERN.match(
+                    prose_block[block_idx].masked_line, col + 1
+                ):
+                    record_offense(block_idx, col, msg, hint)
 
         # Strict flavor check (katex / intellij): space-padded $ ... $ pairs
         if self.flavor_target in STRICT_MATH_FLAVORS:
@@ -1882,7 +2023,7 @@ class RuleDollarMathCollision(Rule):
                     record_offense(end_bidx, end_col, msg, hint)
 
         # Pattern C: odd count of remaining unescaped '$' in logical block
-        remaining_dollars = [d for d in block_dollars if d not in marked_dollars]
+        remaining_dollars = [d for d in active_dollars if d not in marked_dollars]
         if len(remaining_dollars) % 2 == 1:
             unmatched_bidx, unmatched_col = self._find_unmatched_dollar(
                 prose_block, remaining_dollars
