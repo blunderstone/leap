@@ -1222,6 +1222,106 @@ class TestFileFixerMathCollision:
         assert fixer.fix_file(md_file, result, create_backup=False) == 0
         assert md_file.read_text(encoding="utf-8") == content
 
+    @pytest.mark.parametrize("strategy", [FixStrategy.CONSERVATIVE, FixStrategy.AGGRESSIVE])
+    def test_issue_99_digit_leading_inline_math_file_makes_zero_modifications(
+        self, tmp_path: Path, strategy: FixStrategy
+    ) -> None:
+        """Issue #99 repros 1-3 must report 0 violations, 0 fixes, and remain byte-identical."""
+        content = (
+            "# Math Verification Report\n"
+            "\n"
+            "Gregorian years ($1583 \\le Y \\le 4099$) and retry delay\n"
+            "($500\\text{ms} \\times 2^{\\text{attempt}-1} + \\text{jitter}$) are bounded.\n"
+            "\n"
+            "State space ($2.18 \\times 10^{14}$), resolution ($1024 \\times 1024$),\n"
+            "throughput ($8 \\times 24 = 192$ URLs/day), and synodic period\n"
+            "$1/S = 1/P_{J} - 1/P_{S}$.\n"
+            "\n"
+            "Transitions ($100\\% \\to 0\\%$), weights ($32, 16, 8, 4, 2, 1$), and\n"
+            "Metonic 19-year cycle ($235$ lunar months $= 19$ solar years).\n"
+            "\n"
+            "QR versions ($21 \\times 21$ up to $97 \\times 97$ modules), scoring\n"
+            "($3\\text{ pts}$ for 5, plus $1\\text{ pt}$ extra), and deviation from\n"
+            "$50\\%$ ($10\\text{ pts}$ per $5\\%$ deviation).\n"
+            "\n"
+            "Coverage target ($\\ge 95\\%$ global baseline, $100\\%$ on core).\n"
+            "\n"
+            "| Metric | Actual | Threshold | Status |\n"
+            "| --- | --- | --- | --- |\n"
+            "| **Statements** | $99.18\\%$ | $95.00\\%$ | ✓ PASS |\n"
+        )
+        md_file = tmp_path / "issue_99_repro.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        all_rules = get_all_rules()
+        checker = MarkdownChecker(rules=all_rules)
+        fixer = FileFixer(strategy=strategy, rules=all_rules)
+
+        result = checker.check_file(md_file)
+        assert result.violations == []
+        assert fixer.preview_fixes(md_file, result) == []
+        assert fixer.fix_file(md_file, result, create_backup=False) == 0
+        assert md_file.read_text(encoding="utf-8") == content
+
+    @pytest.mark.parametrize("strategy", [FixStrategy.CONSERVATIVE, FixStrategy.AGGRESSIVE])
+    def test_issue_99_mixed_currency_and_digit_leading_math_fixes_only_currency(
+        self, tmp_path: Path, strategy: FixStrategy
+    ) -> None:
+        """FileFixer escapes only currency '$' and preserves all inline math spans intact."""
+        content = (
+            "# Pricing and Coverage Summary\n"
+            "\n"
+            "Output resolution ($1024 \\times 1024$) and target ($\\ge 95\\%$, $100\\%$ core).\n"
+            "\n"
+            "- Pricing tiers are $15–$79+/mo or options $35, $50, or $100.\n"
+            "- **$1.00 / mo:** Payment fee of $0.33 $\\rightarrow$ **33.0% loss** (Net: $0.67).\n"
+            "- Fee is $10 for $1024 \\times 1024$ export.\n"
+            "\n"
+            "| Metric | Price | Actual | Threshold |\n"
+            "| --- | --- | --- | --- |\n"
+            "| **Statements** | Free | $99.18\\%$ | $95.00\\%$ |\n"
+            "| **Pro Plan** | $10/mo | $99.18\\%$ | $95.00\\%$ |\n"
+        )
+        expected = (
+            "# Pricing and Coverage Summary\n"
+            "\n"
+            "Output resolution ($1024 \\times 1024$) and target ($\\ge 95\\%$, $100\\%$ core).\n"
+            "\n"
+            "- Pricing tiers are \\$15–\\$79+/mo or options \\$35, \\$50, or \\$100.\n"
+            "- **\\$1.00 / mo:** Payment fee of \\$0.33 $\\rightarrow$ **33.0% loss** "
+            "(Net: \\$0.67).\n"
+            "- Fee is \\$10 for $1024 \\times 1024$ export.\n"
+            "\n"
+            "| Metric | Price | Actual | Threshold |\n"
+            "| --- | --- | --- | --- |\n"
+            "| **Statements** | Free | $99.18\\%$ | $95.00\\%$ |\n"
+            "| **Pro Plan** | \\$10/mo | $99.18\\%$ | $95.00\\%$ |\n"
+        )
+        md_file = tmp_path / "issue_99_mixed.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        all_rules = get_all_rules()
+        checker = MarkdownChecker(rules=all_rules)
+        fixer = FileFixer(strategy=strategy, rules=all_rules)
+
+        result = checker.check_file(md_file)
+        assert [v.line_number for v in result.violations] == [5, 6, 7, 12]
+        assert all(v.rule_id == "MD-MATH-001" for v in result.violations)
+
+        previews = fixer.preview_fixes(md_file, result)
+        assert len(previews) == 4
+        assert all("[MD-MATH-001]" in p for p in previews)
+        assert md_file.read_text(encoding="utf-8") == content
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count == 4
+        assert md_file.read_text(encoding="utf-8") == expected
+
+        second_result = checker.check_file(md_file)
+        assert second_result.violations == []
+        assert fixer.fix_file(md_file, second_result, create_backup=False) == 0
+        assert md_file.read_text(encoding="utf-8") == expected
+
 
 class TestFileFixerDateFormatting:
     """Tests for FileFixer integration and convergence with MD-DATE-001."""

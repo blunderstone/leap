@@ -1109,3 +1109,170 @@ class TestDigitLeadingInlineMath:
         assert len(padded_digit) == 1
 
 
+class TestDigitLeadingMathAutoFixAndDialects:
+    """Phase 2 tests: auto-fix parity, idempotency, dialects, and edge cases."""
+
+    def test_fix_mixed_currency_and_arrow_math_is_idempotent(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Auto-fix on mixed currency + '$\\rightarrow$' escapes only currency and is idempotent."""
+        lines = [
+            r"**$1.00 / mo:** Payment fee of $0.33 $\rightarrow$ **33.0% loss** (Net: $0.67)."
+            + "\n"
+        ]
+        expected = [
+            r"**\$1.00 / mo:** Payment fee of \$0.33 $\rightarrow$ **33.0% loss** (Net: \$0.67)."
+            + "\n"
+        ]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed_once = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed_once == expected
+        assert rule.check_file(fixed_once) == []
+
+        fixed_twice = rule.fix_violation(fixed_once.copy(), violations[0])
+        assert fixed_twice == fixed_once
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            pytest.param(
+                r"Fee is $10 for $1024 \times 1024$ export." + "\n",
+                r"Fee is \$10 for $1024 \times 1024$ export." + "\n",
+                id="mixed-prose-currency-and-digit-math",
+            ),
+            pytest.param(
+                r"| **Plan** | $10/mo | $99.18\%$ | $95.00\%$ |" + "\n",
+                r"| **Plan** | \$10/mo | $99.18\%$ | $95.00\%$ |" + "\n",
+                id="table-row-currency-and-two-percentages",
+            ),
+            pytest.param(
+                r"| **Scale** | $15–$79+/mo | $1024 \times 1024$ | $\ge 95\%$ |" + "\n",
+                r"| **Scale** | \$15–\$79+/mo | $1024 \times 1024$ | $\ge 95\%$ |" + "\n",
+                id="table-row-range-and-mixed-math",
+            ),
+            pytest.param(
+                r"| **Bonus** | (a $30 value) | $235$ | $32, 16, 8, 4, 2, 1$ |" + "\n",
+                r"| **Bonus** | (a \$30 value) | $235$ | $32, 16, 8, 4, 2, 1$ |" + "\n",
+                id="table-row-value-and-numeric-tuples",
+            ),
+            pytest.param(
+                r"Scale $1024 \times 1024$ with $token" + "\n",
+                r"Scale $1024 \times 1024$ with \$token" + "\n",
+                id="unbalanced-dollar-with-digit-math",
+            ),
+        ],
+    )
+    def test_fix_mixed_currency_and_digit_leading_math_preserves_math_and_parity(
+        self, rule: RuleDollarMathCollision, line: str, expected: str
+    ) -> None:
+        """Auto-fix escapes only currency/unbalanced '$' and preserves math spans idempotently."""
+        violations = rule.check_file([line])
+        assert len(violations) == 1
+
+        fixed_once = rule.fix_violation([line], violations[0])
+        assert fixed_once == [expected]
+        assert rule.check_file(fixed_once) == []
+
+        fixed_twice = rule.fix_violation(fixed_once.copy(), violations[0])
+        assert fixed_twice == fixed_once
+
+    @pytest.mark.parametrize("ending", ["\n", "\r\n", ""])
+    @pytest.mark.parametrize(
+        ("body", "expected_body"),
+        [
+            pytest.param(
+                "Included bonus (a $30 value) at signup.",
+                r"Included bonus (a \$30 value) at signup.",
+                id="single-currency",
+            ),
+            pytest.param(
+                "Pricing is $15–$79+/mo depending on seats.",
+                r"Pricing is \$15–\$79+/mo depending on seats.",
+                id="currency-range",
+            ),
+            pytest.param(
+                "Options are $35, $50, or $100.",
+                r"Options are \$35, \$50, or \$100.",
+                id="currency-list",
+            ),
+            pytest.param(
+                "Subscription is $1.99/mo ($19/yr).",
+                r"Subscription is \$1.99/mo (\$19/yr).",
+                id="parenthetical-currency",
+            ),
+            pytest.param(
+                r"Fee is $10 for $1024 \times 1024$ export.",
+                r"Fee is \$10 for $1024 \times 1024$ export.",
+                id="mixed-currency-digit-math",
+            ),
+            pytest.param(
+                r"**$1.00 / mo:** Fee $0.33 $\rightarrow$ Net: $0.67.",
+                r"**\$1.00 / mo:** Fee \$0.33 $\rightarrow$ Net: \$0.67.",
+                id="mixed-currency-arrow-math",
+            ),
+        ],
+    )
+    def test_fix_idempotency_and_line_ending_preservation(
+        self,
+        rule: RuleDollarMathCollision,
+        body: str,
+        expected_body: str,
+        ending: str,
+    ) -> None:
+        """Auto-fix is strictly idempotent and preserves LF, CRLF, and absent trailing newlines."""
+        lines = [f"{body}{ending}"]
+        violations = rule.check_file(lines)
+        assert len(violations) == 1
+
+        fixed_once = rule.fix_violation(lines.copy(), violations[0])
+        assert fixed_once == [f"{expected_body}{ending}"]
+        assert rule.check_file(fixed_once) == []
+
+        fixed_twice = rule.fix_violation(fixed_once.copy(), violations[0])
+        assert fixed_twice == fixed_once
+
+    def test_currency_detection_disabled_preserves_digit_math_and_fixes_unbalanced(
+        self,
+    ) -> None:
+        """With currency_detection=False, digit-leading math passes and stray '$' is fixed."""
+        no_currency_rule = RuleDollarMathCollision(currency_detection=False)
+
+        assert no_currency_rule.check_file([r"Metonic cycle ($235$ lunar months)."]) == []
+        assert (
+            no_currency_rule.check_file(
+                [r"| **Statements** | $99.18\%$ | $95.00\%$ | ✓ PASS |"]
+            )
+            == []
+        )
+
+        lines = [r"Scale $1024 \times 1024$ with $token" + "\n"]
+        violations = no_currency_rule.check_file(lines)
+        assert len(violations) == 1
+        fixed = no_currency_rule.fix_violation(lines.copy(), violations[0])
+        assert fixed == [r"Scale $1024 \times 1024$ with \$token" + "\n"]
+        assert no_currency_rule.check_file(fixed) == []
+
+    @pytest.mark.parametrize("flavor", ["commonmark", "github", "katex", "intellij"])
+    def test_flavor_targets_with_digit_leading_math_and_padded_pairs(
+        self, flavor: str
+    ) -> None:
+        """All flavor targets preserve tight digit-leading math; strict flavors fix padded pairs."""
+        flavor_rule = RuleDollarMathCollision(flavor_target=flavor)
+
+        assert flavor_rule.check_file([r"Value ($235$) and ($99.18\%$) stay valid."]) == []
+
+        padded_lines = [r"Padded $ 99.18\% $ value." + "\n"]
+        padded_violations = flavor_rule.check_file(padded_lines)
+        if flavor in {"katex", "intellij"}:
+            assert len(padded_violations) == 1
+            fixed = flavor_rule.fix_violation(padded_lines.copy(), padded_violations[0])
+            assert fixed == [r"Padded \$ 99.18\% \$ value." + "\n"]
+            assert flavor_rule.check_file(fixed) == []
+            assert flavor_rule.fix_violation(fixed.copy(), padded_violations[0]) == fixed
+        else:
+            assert padded_violations == []
+
+
+
