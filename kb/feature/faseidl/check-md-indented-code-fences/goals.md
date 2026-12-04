@@ -94,12 +94,12 @@ CommonMark list-container indentation tracking requires maintaining an active li
 
 ## Success Criteria
 
-- [ ] Both minimal reproductions and all 5 real-world indented-fence scenarios from issue #96 produce zero `MD-MATH-001` violations and zero `--fix` / `--fix --dry-run` edits.
-- [ ] Single-level and deeply nested bullet/ordered lists with 4+ space (and tab) indented backtick and tilde fenced code blocks are accurately ignored while genuine prose `$` collisions before, between, and after them are still detected and fixed.
-- [ ] Top-level 4-space indented code blocks (including ones containing literal ```` ``` ```` lines) are not misclassified as fenced code blocks, and unclosed indented fences inside list items close cleanly when the enclosing list exits.
-- [ ] Shared fence tracking prevents indented list code-fence false positives in `MD-DATE-001` and applicable ADR-002 rules (`ADR-002-R1`, `ADR-002-R3`, `ADR-002-R5`) with zero regressions across all existing `check-md` rule tests.
-- [ ] Code coverage meets or exceeds 90% on modified modules, and `pytest` plus `scripts/run-all-checks.sh` pass with zero failures.
-- [ ] All new/modified helper functions and classes have Google-style docstrings and inline comments for non-obvious CommonMark indentation logic.
+- [x] Both minimal reproductions and all 5 real-world indented-fence scenarios from issue #96 produce zero `MD-MATH-001` violations and zero `--fix` / `--fix --dry-run` edits.
+- [x] Single-level and deeply nested bullet/ordered lists with 4+ space (and tab) indented backtick and tilde fenced code blocks are accurately ignored while genuine prose `$` collisions before, between, and after them are still detected and fixed.
+- [x] Top-level 4-space indented code blocks (including ones containing literal ```` ``` ```` lines) are not misclassified as fenced code blocks, and unclosed indented fences inside list items close cleanly when the enclosing list exits.
+- [x] Shared fence tracking prevents indented list code-fence false positives in `MD-DATE-001` and applicable ADR-002 rules (`ADR-002-R1`, `ADR-002-R3`, `ADR-002-R5`) with zero regressions across all existing `check-md` rule tests.
+- [x] Code coverage meets or exceeds 90% on modified modules, and `pytest` plus `scripts/run-all-checks.sh` pass with zero failures.
+- [x] All new/modified helper functions and classes have Google-style docstrings and inline comments for non-obvious CommonMark indentation logic.
 
 ## Constraints
 

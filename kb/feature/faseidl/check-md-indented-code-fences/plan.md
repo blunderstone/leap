@@ -201,11 +201,11 @@ LOW-MEDIUM — `Rule.check_file()` and `Rule3HeadingIncrement` interact with `Li
 
 ### Success Criteria
 
-- [ ] `FileFixer` and CLI end-to-end tests verify zero false positives and zero unintended edits on indented fenced code blocks while fixing genuine prose violations cleanly.
-- [ ] All requirements and success criteria from `goals.md` are verified against test evidence.
-- [ ] Code coverage meets or exceeds 90% on all modified modules.
-- [ ] `scripts/run-all-checks.sh` and `check-md` pass with zero failures and zero violations.
-- [ ] Docstrings, inline comments, and any `check-md/README.md` clarifications are complete and reviewed.
+- [x] `FileFixer` and CLI end-to-end tests verify zero false positives and zero unintended edits on indented fenced code blocks while fixing genuine prose violations cleanly.
+- [x] All requirements and success criteria from `goals.md` are verified against test evidence.
+- [x] Code coverage meets or exceeds 90% on all modified modules.
+- [x] `scripts/run-all-checks.sh` and `check-md` pass with zero failures and zero violations.
+- [x] Docstrings, inline comments, and any `check-md/README.md` clarifications are complete and reviewed.
 
 ### Explicitly Deferred
 
