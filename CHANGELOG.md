@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1-rc.0](https://github.com/blunderstone/leap/compare/v1.6.0-rc.0...v1.6.1-rc.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **check-md:** prevent false positives and unsafe --fix edits in list-indented fenced code blocks ([#97](https://github.com/blunderstone/leap/issues/97)) ([3823ad7](https://github.com/blunderstone/leap/commit/3823ad7f45625b14e9d918b2233d6d6973bca971))
+
 ## [1.6.0-rc.0](https://github.com/blunderstone/leap/compare/v1.5.0-rc.0...v1.6.0-rc.0) (2026-12-04)
 
 
