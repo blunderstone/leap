@@ -194,11 +194,11 @@ LOW-MEDIUM — `FileFixer` applies fixes iteratively per violation; verifying mu
 
 ### Success Criteria
 
-- [ ] CLI end-to-end tests verify zero false positives and zero unintended `--fix` / `--fix --dry-run` edits on issue #99 reproductions while accurately reporting and fixing genuine currency lines.
-- [ ] All requirements and success criteria from `goals.md` are verified against passing test evidence.
-- [ ] Statement and branch coverage meets or exceeds 90% on all modified modules.
-- [ ] `scripts/run-all-checks.sh` and `check-md` pass with zero failures and zero violations.
-- [ ] Docstrings, inline comments, and `check-md/README.md` updates are complete and reviewed.
+- [x] CLI end-to-end tests verify zero false positives and zero unintended `--fix` / `--fix --dry-run` edits on issue #99 reproductions while accurately reporting and fixing genuine currency lines.
+- [x] All requirements and success criteria from `goals.md` are verified against passing test evidence.
+- [x] Statement and branch coverage meets or exceeds 90% on all modified modules.
+- [x] `scripts/run-all-checks.sh` and `check-md` pass with zero failures and zero violations.
+- [x] Docstrings, inline comments, and `check-md/README.md` updates are complete and reviewed.
 
 ### Explicitly Deferred
 

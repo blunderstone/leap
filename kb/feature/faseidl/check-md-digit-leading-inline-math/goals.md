@@ -94,12 +94,12 @@ Distinguishing legitimate paired inline math from currency prose requires combin
 
 ## Success Criteria
 
-- [ ] All reproduction cases (Cases 1–3) of legitimate paired inline LaTeX math starting with a digit produce zero `MD-MATH-001` violations and zero `--fix` edits.
-- [ ] All genuine currency cases (single currency, multi-currency ranges/lists, currency with `&`, and currency alongside inline math such as `` `$\rightarrow$` `` or digit-leading math) continue to be detected accurately and escaped safely by `--fix`.
-- [ ] `--fix` is strictly idempotent and never produces unbalanced or newly paired `$` delimiters across prose or table columns.
-- [ ] Unit and integration tests cover single and double digit-leading inline LaTeX math spans, numeric math tuples, mixed math + currency lines, strict flavors, and `--fix` preservation and idempotency.
-- [ ] Code coverage meets or exceeds 90% on modified modules, and `pytest` plus `scripts/run-all-checks.sh` pass with zero failures.
-- [ ] All new/modified helper methods and regex patterns have Google-style docstrings and concise inline comments explaining non-obvious flanking and classification decisions.
+- [x] All reproduction cases (Cases 1–3) of legitimate paired inline LaTeX math starting with a digit produce zero `MD-MATH-001` violations and zero `--fix` edits.
+- [x] All genuine currency cases (single currency, multi-currency ranges/lists, currency with `&`, and currency alongside inline math such as `` `$\rightarrow$` `` or digit-leading math) continue to be detected accurately and escaped safely by `--fix`.
+- [x] `--fix` is strictly idempotent and never produces unbalanced or newly paired `$` delimiters across prose or table columns.
+- [x] Unit and integration tests cover single and double digit-leading inline LaTeX math spans, numeric math tuples, mixed math + currency lines, strict flavors, and `--fix` preservation and idempotency.
+- [x] Code coverage meets or exceeds 90% on modified modules, and `pytest` plus `scripts/run-all-checks.sh` pass with zero failures.
+- [x] All new/modified helper methods and regex patterns have Google-style docstrings and concise inline comments explaining non-obvious flanking and classification decisions.
 
 ## Constraints
 
