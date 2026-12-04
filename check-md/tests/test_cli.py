@@ -1369,6 +1369,121 @@ class TestCliMathCollisionRule:
         assert after_res.exit_code == 0, after_res.output
         assert "No violations found" in after_res.stdout
 
+    def test_cli_issue_99_digit_leading_inline_math_reports_zero_violations_and_zero_edits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #99 repros 1-3 must exit 0 with 0 violations and 0 edits across CLI modes."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Math Verification Report\n"
+            "\n"
+            "Gregorian years ($1583 \\le Y \\le 4099$) and retry delay\n"
+            "($500\\text{ms} \\times 2^{\\text{attempt}-1} + \\text{jitter}$) are bounded.\n"
+            "\n"
+            "State space ($2.18 \\times 10^{14}$), resolution ($1024 \\times 1024$),\n"
+            "throughput ($8 \\times 24 = 192$ URLs/day), and synodic period\n"
+            "$1/S = 1/P_{J} - 1/P_{S}$.\n"
+            "\n"
+            "Transitions ($100\\% \\to 0\\%$), weights ($32, 16, 8, 4, 2, 1$), and\n"
+            "Metonic 19-year cycle ($235$ lunar months $= 19$ solar years).\n"
+            "\n"
+            "QR versions ($21 \\times 21$ up to $97 \\times 97$ modules), scoring\n"
+            "($3\\text{ pts}$ for 5, plus $1\\text{ pt}$ extra), and deviation from\n"
+            "$50\\%$ ($10\\text{ pts}$ per $5\\%$ deviation).\n"
+            "\n"
+            "Coverage target ($\\ge 95\\%$ global baseline, $100\\%$ on core).\n"
+            "\n"
+            "| Metric | Actual | Threshold | Status |\n"
+            "| --- | --- | --- | --- |\n"
+            "| **Statements** | $99.18\\%$ | $95.00\\%$ | ✓ PASS |\n"
+        )
+        md_file = tmp_path / "repro.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        text_res = runner.invoke(app, [str(md_file)])
+        assert text_res.exit_code == 0, text_res.output
+        assert "No violations found" in text_res.stdout
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        assert json.loads(json_res.stdout) == []
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 0, gh_res.output
+        assert gh_res.stdout.strip() == ""
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+    def test_cli_issue_99_mixed_math_and_currency_reports_and_fixes_only_currency(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CLI check and --fix report and escape only currency while preserving inline math."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Pricing and Metrics\n"
+            "\n"
+            "Resolution ($1024 \\times 1024$) with target ($\\ge 95\\%$, $100\\%$ core).\n"
+            "\n"
+            "- Pricing tiers are $15–$79+/mo or $35, $50, or $100.\n"
+            "- **$1.00 / mo:** Payment fee of $0.33 $\\rightarrow$ **33.0% loss** (Net: $0.67).\n"
+            "- Fee is $10 for $1024 \\times 1024$ export.\n"
+            "\n"
+            "| Metric | Price | Actual | Threshold |\n"
+            "| --- | --- | --- | --- |\n"
+            "| **Statements** | Free | $99.18\\%$ | $95.00\\%$ |\n"
+            "| **Pro Plan** | $10/mo | $99.18\\%$ | $95.00\\%$ |\n"
+        )
+        expected = (
+            "# Pricing and Metrics\n"
+            "\n"
+            "Resolution ($1024 \\times 1024$) with target ($\\ge 95\\%$, $100\\%$ core).\n"
+            "\n"
+            "- Pricing tiers are \\$15–\\$79+/mo or \\$35, \\$50, or \\$100.\n"
+            "- **\\$1.00 / mo:** Payment fee of \\$0.33 $\\rightarrow$ **33.0% loss** "
+            "(Net: \\$0.67).\n"
+            "- Fee is \\$10 for $1024 \\times 1024$ export.\n"
+            "\n"
+            "| Metric | Price | Actual | Threshold |\n"
+            "| --- | --- | --- | --- |\n"
+            "| **Statements** | Free | $99.18\\%$ | $95.00\\%$ |\n"
+            "| **Pro Plan** | \\$10/mo | $99.18\\%$ | $95.00\\%$ |\n"
+        )
+        md_file = tmp_path / "mixed.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        data = json.loads(json_res.stdout)
+        assert [item["line"] for item in data] == [5, 6, 7, 12]
+        assert all(item["rule"] == "MD-MATH-001" for item in data)
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 0, gh_res.output
+        assert "::warning " in gh_res.stdout
+        assert "[MD-MATH-001]" in gh_res.stdout
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == expected
+
+        after_res = runner.invoke(app, [str(md_file)])
+        assert after_res.exit_code == 0, after_res.output
+        assert "No violations found" in after_res.stdout
+
+        after_json = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert after_json.exit_code == 0, after_json.output
+        assert json.loads(after_json.stdout) == []
+
 
 class TestCliDateFormattingRule:
     """End-to-end CLI integration tests for MD-DATE-001 (iso-date-format)."""
