@@ -137,6 +137,37 @@ class TestRule5LabelValueSequences:
 
         assert len(violations) == 0
 
+    def test_ignores_label_value_sequences_inside_indented_fenced_code_blocks_in_lists(
+        self, rule: Rule5LabelValueSequences
+    ) -> None:
+        """Indented backtick/tilde fences inside nested lists must not trigger ADR-002-R5."""
+        lines = [
+            "- Parent:\n",
+            "  - Nested backtick fence:\n",
+            "    ```markdown\n",
+            "    **Author:** Jane Doe\n",
+            "    **Date:** 2026-12-04\n",
+            "    ```\n",
+            "  - Nested tilde fence:\n",
+            "    ~~~markdown\n",
+            "    **Author:** Jane Doe\n",
+            "    **Date:** 2026-12-04\n",
+            "    ~~~\n",
+            "1. Ordered parent:\n",
+            "   - Sub-step:\n",
+            "     ```markdown\n",
+            "     **Author:** Jane Doe\n",
+            "     **Date:** 2026-12-04\n",
+            "     ```\n",
+            "\n",
+            "**Author:** Jane Doe\n",
+            "**Date:** 2026-12-04\n",
+        ]
+
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [19]
+
     def test_handles_sequence_broken_by_blank_line(self, rule: Rule5LabelValueSequences) -> None:
         """Should treat blank lines as breaking the sequence."""
         lines = [

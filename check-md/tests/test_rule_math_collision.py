@@ -399,6 +399,326 @@ class TestIgnoredEnvironments:
         assert rule.check_file(lines) == []
 
 
+class TestIndentedFencedCodeBlocks:
+    """Tests for CommonMark indented fenced code blocks inside single and nested lists."""
+
+    def test_issue_96_minimal_repro_nested_bullet_yaml_fence(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Issue #96 repro 1: 4-space yaml fence in nested bullet list with ${{ ... }}."""
+        lines = [
+            "- Parent:",
+            "  - Nested:",
+            "    ```yaml",
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}",
+            "    ```",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_issue_96_minimal_repro_ordered_bullet_bash_fence(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Issue #96 repro 2: 5-space bash fence in ordered + bullet nested list."""
+        lines = [
+            "1. Step one:",
+            "   - Sub-step:",
+            "     ```bash",
+            '     --tag "${{ github.ref_name }}"',
+            "     ```",
+        ]
+        assert rule.check_file(lines) == []
+
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            pytest.param(
+                [
+                    "1. Authentication flow:",
+                    "   - Redirect handling:",
+                    "     - Sign-up callback:",
+                    "       ```ts",
+                    "       const url = `${signUpBase}?",
+                    "         next=/dashboard`;",
+                    "       ```",
+                ],
+                id="7-space-ts-template-literal",
+            ),
+            pytest.param(
+                [
+                    "- Client views:",
+                    "  - Redeem view:",
+                    "    ```javascript",
+                    "    const selector = '#${REDEEM_VIEW_ELEMENT_IDS.userInfo}';",
+                    "    ```",
+                ],
+                id="4-space-javascript-template-literal",
+            ),
+            pytest.param(
+                [
+                    "- Release workflow:",
+                    "  - Guard publish step:",
+                    "    ```yaml",
+                    "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}",
+                    "    ```",
+                ],
+                id="4-space-yaml-github-actions",
+            ),
+            pytest.param(
+                [
+                    "- Form markup:",
+                    "  - Code input:",
+                    "    ```html",
+                    "    <input",
+                    '      id="${REDEEM_VIEW_ELEMENT_IDS.codeInput}"',
+                    '      type="text"',
+                    "    />",
+                    "    ```",
+                ],
+                id="4-space-html-template-literal",
+            ),
+            pytest.param(
+                [
+                    "1. Tag release image:",
+                    "   - Push tag:",
+                    "     ```bash",
+                    '     docker build --tag "${{ github.ref_name }}" .',
+                    "     ```",
+                ],
+                id="5-space-bash-github-actions",
+            ),
+        ],
+    )
+    def test_issue_96_real_world_count_the_time_cases(
+        self, rule: RuleDollarMathCollision, lines: list[str]
+    ) -> None:
+        """All 5 real-world count-the-time indented fence cases must produce 0 violations."""
+        assert rule.check_file(lines) == []
+
+    def test_indented_tilde_and_longer_backtick_fences_with_nested_shorter_fences(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Indented tilde and 4+ char fences must ignore nested shorter fences and '$'."""
+        lines = [
+            "- Examples:",
+            "  - Tilde fence:",
+            "    ~~~sh",
+            "    echo $HOME $10",
+            "    ~~~",
+            "  - Longer backtick fence wrapping shorter backticks:",
+            "    ````markdown",
+            "    ```bash",
+            "    cost=$10",
+            "    ```",
+            "    Still inside outer fence: $1/mo & $10/yr",
+            "    ````",
+            "  - Longer tilde fence wrapping shorter tildes:",
+            "    ~~~~text",
+            "    ~~~",
+            "    Still inside outer tilde fence: $token",
+            "    ~~~~",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_indented_fence_after_blank_line_and_multiple_sequential_fences(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Blank lines before fences and multiple sequential fences preserve list state."""
+        lines = [
+            "- Parent:",
+            "  - Nested item:",
+            "",
+            "    ```yaml",
+            "    if: ${{ needs.build.outputs.ready == 'true' }}",
+            "    ```",
+            "",
+            "    Additional explanation in the same nested list item.",
+            "",
+            "    ```bash",
+            '    echo "${{ github.ref_name }}"',
+            "    ```",
+            "  - Sibling nested item:",
+            "    ```ts",
+            "    const key = `${prefix}_id`;",
+            "    ```",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_multi_digit_ordered_list_and_tab_indented_fences(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Multi-digit ordered markers and 4-column tab stops establish list content columns."""
+        lines = [
+            "10. Deploy release:",
+            "    ```bash",
+            '    echo "${{ github.sha }}"',
+            "    ```",
+            "- Outer item:",
+            "  - Inner item:",
+            "\t```ts",
+            "\tconst target = `${endpoint}/v1`;",
+            "\t```",
+            "1. Ordered parent:",
+            "\t- Tab-indented child:",
+            "\t  ```sh",
+            "\t  echo $UNBALANCED",
+            "\t  ```",
+        ]
+        assert rule.check_file(lines) == []
+
+    def test_prose_collisions_before_between_and_after_indented_fences_detected_and_fixed(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Genuine prose '$' collisions around indented fences must still be flagged and fixed."""
+        lines = [
+            "- Pricing guide with $1/mo & $10/yr plans:\n",
+            "  - Step 1:\n",
+            "    ```yaml\n",
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n",
+            "    ```\n",
+            "\n",
+            "    Setup fee is $25 upfront.\n",
+            "\n",
+            "    ```bash\n",
+            '    --tag "${{ github.ref_name }}"\n',
+            "    ```\n",
+            "  - Step 2 mentions $unbalanced token in prose.\n",
+        ]
+        violations = rule.check_file(lines)
+        assert [v.line_number for v in violations] == [1, 7, 12]
+
+        fixed = lines.copy()
+        for violation in violations:
+            fixed = rule.fix_violation(fixed, violation)
+
+        assert fixed[0] == "- Pricing guide with \\$1/mo & \\$10/yr plans:\n"
+        assert (
+            fixed[3]
+            == "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n"
+        )
+        assert fixed[6] == "    Setup fee is \\$25 upfront.\n"
+        assert fixed[9] == '    --tag "${{ github.ref_name }}"\n'
+        assert fixed[11] == "  - Step 2 mentions \\$unbalanced token in prose.\n"
+        assert rule.check_file(fixed) == []
+
+    def test_top_level_four_space_indented_code_block_with_literal_backticks_does_not_open_fence(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Top-level 4-space indented code containing literal ``` must not open a fenced block."""
+        lines = [
+            "Intro paragraph.",
+            "",
+            "    ```yaml",
+            "    price: $10",
+            "",
+            "Following paragraph costs $20 today.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [6]
+
+    def test_list_nested_indented_code_block_ignored_while_continuation_prose_checked(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Inside a list item, container_col+4 after blank is indented code; prose is checked."""
+        lines = [
+            "- Item:",
+            "",
+            "      cost=$10",
+            "",
+            "    Continuation prose costs $20.",
+            "",
+            "      ```yaml",
+            "      value=$99",
+            "",
+            "  Final prose costs $30.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [5, 10]
+
+    def test_unclosed_indented_fence_closes_when_enclosing_list_exits(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """An unclosed indented fence inside a list closes when a line exits the list container."""
+        lines = [
+            "- Parent:",
+            "  - Nested:",
+            "    ```yaml",
+            "    token: ${{ secrets.RELEASE_TOKEN }}",
+            "",
+            "## Next Section",
+            "",
+            "Outdented prose costs $50 today.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [8]
+
+    def test_indented_backtick_fence_with_backtick_in_info_string_rejected(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Per CommonMark, backtick fence info strings with backticks cannot open a fence."""
+        lines = [
+            "- Parent:",
+            "  - Nested:",
+            "    ```foo`bar",
+            "    Cost is $10 today.",
+            "    ```",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [4]
+
+    def test_indented_fenced_code_block_with_crlf_line_endings(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Indented fenced code blocks and surrounding prose handle CRLF line endings cleanly."""
+        lines = [
+            "- Parent:\r\n",
+            "  - Nested:\r\n",
+            "    ```yaml\r\n",
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\r\n",
+            "    ```\r\n",
+            "  - Summary costs $15.\r\n",
+        ]
+        violations = rule.check_file(lines)
+        assert [v.line_number for v in violations] == [6]
+
+        fixed = rule.fix_violation(lines.copy(), violations[0])
+        assert (
+            fixed[3]
+            == "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\r\n"
+        )
+        assert fixed[5] == "  - Summary costs \\$15.\r\n"
+        assert rule.check_file(fixed) == []
+
+    def test_commonmark_list_marker_variants_and_deep_paragraph_continuation(
+        self, rule: RuleDollarMathCollision
+    ) -> None:
+        """Tab-after-marker, empty items, 5+ space markers, HRs, and deep wraps work per spec."""
+        lines = [
+            "-\tTab-separated list item:",
+            "    ```yaml",
+            "    key: ${{ secrets.API_KEY }}",
+            "    ```",
+            "-",
+            "  ```bash",
+            '  echo "${{ github.sha }}"',
+            "  ```",
+            "-     indented-start item",
+            "  ```sh",
+            "  echo $TOKEN",
+            "  ```",
+            "* * *",
+            "",
+            "- Paragraph item",
+            "      deeply wrapped continuation without blank costs $40.",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [16]
+
+
 class TestFlavorTargetDialects:
     """Tests for flavor_target option ('commonmark', 'github', 'katex', 'intellij')."""
 

@@ -32,6 +32,7 @@ from check_md.cli import (
     find_markdown_files,
     format_github_output,
     format_json_output,
+    format_score_report,
     format_text_output,
 )
 from check_md.formatting import format_rule_id_for_display
@@ -1288,6 +1289,86 @@ class TestCliMathCollisionRule:
         report_after = runner.invoke(app, [str(md_file), "--report", "--min-score", "100"])
         assert report_after.exit_code == 0, report_after.output
 
+    def test_cli_issue_96_indented_fences_zero_violations_and_no_edits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #96 repro must report 0 violations across formats and leave file untouched."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Issue 96 Repro\n"
+            "\n"
+            "- Parent:\n"
+            "  - Nested:\n"
+            "    ```yaml\n"
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n"
+            "    ```\n"
+            "1. Step one:\n"
+            "   - Sub-step:\n"
+            "     ```bash\n"
+            '     --tag "${{ github.ref_name }}"\n'
+            "     ```\n"
+        )
+        md_file = tmp_path / "repro.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        text_res = runner.invoke(app, [str(md_file)])
+        assert text_res.exit_code == 0, text_res.output
+        assert "No violations found" in text_res.stdout
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        assert json.loads(json_res.stdout) == []
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 0, gh_res.output
+        assert "MD-MATH-001" not in gh_res.stdout
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+    def test_cli_mixed_indented_fence_and_prose_violation_reports_and_fixes_only_prose(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CLI check and --fix must flag and escape only prose '$' while preserving list fences."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Mixed Doc\n"
+            "\n"
+            "- Parent:\n"
+            "  - Nested:\n"
+            "    ```yaml\n"
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n"
+            "    ```\n"
+            "- Pricing: $1/mo & $10/yr\n"
+        )
+        expected = original.replace("$1/mo & $10/yr", "\\$1/mo & \\$10/yr")
+        md_file = tmp_path / "mixed.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        data = json.loads(json_res.stdout)
+        assert len(data) == 1
+        assert data[0]["rule"] == "MD-MATH-001"
+        assert data[0]["line"] == 8
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == expected
+
+        after_res = runner.invoke(app, [str(md_file)])
+        assert after_res.exit_code == 0, after_res.output
+        assert "No violations found" in after_res.stdout
+
 
 class TestCliDateFormattingRule:
     """End-to-end CLI integration tests for MD-DATE-001 (iso-date-format)."""
@@ -1422,5 +1503,170 @@ class TestCliDateFormattingRule:
 
         report_after = runner.invoke(app, [str(md_file), "--report", "--min-score", "100"])
         assert report_after.exit_code == 0, report_after.output
+
+
+class TestCliLifecycleAndEdgeCases:
+    """Coverage for config fallback, --staged, report sorting, rollback, and backup cleanup."""
+
+    def test_malformed_config_warns_and_default_scans_cwd(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Malformed .check-md.yml emits warning and falls back; omitting files scans '.'."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".check-md.yml").write_text("rules: [unclosed\n", encoding="utf-8")
+        (tmp_path / "clean.md").write_text("# Clean\n\nAll good.\n", encoding="utf-8")
+
+        res = runner.invoke(app, [])
+        assert res.exit_code == 0, res.output
+        assert "Warning: Failed to load config" in res.stderr
+        assert "No violations found" in res.stdout
+
+    def test_find_markdown_files_skips_explicit_non_markdown_file(self, tmp_path: Path) -> None:
+        """Explicit non-.md file paths should be ignored by find_markdown_files()."""
+        txt_file = tmp_path / "notes.txt"
+        txt_file.write_text("plain text\n", encoding="utf-8")
+
+        assert find_markdown_files([str(txt_file)], None, None) == []
+
+    def test_staged_option_checks_staged_md_empty_and_git_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--staged checks only staged .md files, exits 0 when empty, and exits 2 on git error."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "clean.md").write_text("# Clean\n\nBody.\n", encoding="utf-8")
+
+        # 1. Staged markdown + non-markdown files
+        def fake_run_with_files(
+            *_args: object, **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(
+                args=["git"], returncode=0, stdout="clean.md\nREADME.txt\n", stderr=""
+            )
+
+        monkeypatch.setattr(subprocess, "run", fake_run_with_files)
+        ok_res = runner.invoke(app, ["--staged"])
+        assert ok_res.exit_code == 0, ok_res.output
+        assert "1 files checked" in ok_res.stdout
+
+        # 2. No staged markdown files
+        def fake_run_empty(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(args=["git"], returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(subprocess, "run", fake_run_empty)
+        empty_res = runner.invoke(app, ["--staged"])
+        assert empty_res.exit_code == 0, empty_res.output
+        assert "No staged Markdown files found" in empty_res.stderr
+
+        # 3. Git failure triggers RuntimeError -> top-level exit code 2
+        def fake_run_error(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            raise subprocess.CalledProcessError(128, ["git", "diff"])
+
+        monkeypatch.setattr(subprocess, "run", fake_run_error)
+        err_res = runner.invoke(app, ["--staged"])
+        assert err_res.exit_code == 2, err_res.output
+        assert "Failed to get staged files" in err_res.stderr
+
+    def test_score_report_empty_and_sort_by_score_and_violations(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """format_score_report handles empty input and --sort-by score/violations."""
+        assert format_score_report([], "name") == "No files to score"
+
+        monkeypatch.chdir(tmp_path)
+        mod_clean = tmp_path / "aaa_clean"
+        mod_clean.mkdir()
+        (mod_clean / "a.md").write_text("# Clean\n\nLine 1.\nLine 2.\n", encoding="utf-8")
+
+        mod_bad = tmp_path / "zzz_bad"
+        mod_bad.mkdir()
+        (mod_bad / "b.md").write_text(
+            "# Bad\n\n**Pseudo**\nParagraph\n- List\n", encoding="utf-8"
+        )
+
+        score_res = runner.invoke(app, [".", "--report", "--sort", "score", "--min-score", "0"])
+        assert score_res.exit_code == 0, score_res.output
+        assert score_res.stdout.index("zzz_bad") < score_res.stdout.index("aaa_clean")
+
+        viol_res = runner.invoke(
+            app, [".", "--report", "--sort", "violations", "--min-score", "0"]
+        )
+        assert viol_res.exit_code == 0, viol_res.output
+        assert viol_res.stdout.index("zzz_bad") < viol_res.stdout.index("aaa_clean")
+
+    def test_rollback_restores_backup_quiet_and_errors_without_backups(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--rollback restores .bak files (verbose and quiet) and exits 2 when none exist."""
+        monkeypatch.chdir(tmp_path)
+        doc = tmp_path / "doc.md"
+        doc.write_text("# Modified\n", encoding="utf-8")
+
+        none_res = runner.invoke(app, [str(doc), "--rollback"])
+        assert none_res.exit_code == 2, none_res.output
+        assert "No backup files found to rollback" in none_res.stderr
+
+        backup = tmp_path / "doc.md.bak"
+        backup.write_text("# Original\n", encoding="utf-8")
+        ok_res = runner.invoke(app, [str(doc), "--rollback"])
+        assert ok_res.exit_code == 0, ok_res.output
+        assert "Rolled back" in ok_res.stdout
+        assert doc.read_text(encoding="utf-8") == "# Original\n"
+
+        # Quiet rollback path
+        doc.write_text("# Modified Again\n", encoding="utf-8")
+        backup.write_text("# Original 2\n", encoding="utf-8")
+        quiet_res = runner.invoke(app, [str(doc), "--rollback", "--quiet"])
+        assert quiet_res.exit_code == 0, quiet_res.output
+        assert doc.read_text(encoding="utf-8") == "# Original 2\n"
+
+    def test_clean_backups_standalone_none_skipped_and_force(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--clean-backups handles no backups (exit 2), skips dirty files (exit 1), and --force."""
+        monkeypatch.chdir(tmp_path)
+        clean_file = tmp_path / "clean.md"
+        clean_file.write_text("# Clean\n\nBody.\n", encoding="utf-8")
+        dirty_file = tmp_path / "dirty.md"
+        dirty_file.write_text("Paragraph\n- Missing blank\n", encoding="utf-8")
+
+        # No backups exist -> exit 2
+        none_res = runner.invoke(app, [".", "--clean-backups"])
+        assert none_res.exit_code == 2, none_res.output
+        assert "No backup files found to clean" in none_res.stderr
+
+        # Dirty file has backup, clean file has none -> skipped (exit 1)
+        dirty_bak = tmp_path / "dirty.md.bak"
+        dirty_bak.write_text("backup\n", encoding="utf-8")
+        skip_res = runner.invoke(app, [".", "--clean-backups"])
+        assert skip_res.exit_code == 1, skip_res.output
+        assert "Skipped" in skip_res.stdout
+        assert dirty_bak.exists()
+
+        # --force removes backup even when violations remain -> exit 0
+        force_res = runner.invoke(app, [".", "--clean-backups", "--force"])
+        assert force_res.exit_code == 0, force_res.output
+        assert not dirty_bak.exists()
+
+    def test_fix_with_clean_backups_and_quiet_mode(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """--fix --clean-backups removes backups for fixed clean files; --quiet suppresses logs."""
+        monkeypatch.chdir(tmp_path)
+        doc = tmp_path / "doc.md"
+        doc.write_text("# Title\n\nParagraph\n- List\n", encoding="utf-8")
+
+        res = runner.invoke(app, [str(doc), "--fix", "--clean-backups"])
+        assert res.exit_code == 0, res.output
+        assert "Cleaned backup" in res.stdout
+        assert not (tmp_path / "doc.md.bak").exists()
+        assert doc.read_text(encoding="utf-8") == "# Title\n\nParagraph\n\n- List\n"
+
+        # Quiet fix run
+        doc.write_text("# Title\n\nParagraph\n- List\n", encoding="utf-8")
+        quiet_res = runner.invoke(app, [str(doc), "--fix", "--clean-backups", "--quiet"])
+        assert quiet_res.exit_code == 0, quiet_res.output
+        assert "Fixed" not in quiet_res.stdout
+        assert not (tmp_path / "doc.md.bak").exists()
+
 
 

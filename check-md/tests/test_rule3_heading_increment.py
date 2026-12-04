@@ -283,6 +283,53 @@ class TestRule3HeadingIncrement:
         assert len(violations) == 0, \
             f"Nested code blocks should be handled correctly, but got violations: {violations}"
 
+    def test_ignores_headings_in_indented_and_tilde_fenced_code_blocks(
+        self, rule: Rule3HeadingIncrement
+    ) -> None:
+        """Should ignore skipped headings inside tilde, top-level indented, and list fences."""
+        lines = [
+            "## Section",
+            "",
+            "~~~markdown",
+            "#### Skipped Heading In Tilde Fence",
+            "~~~",
+            "",
+            "  ```bash",
+            "#### Skipped Comment In Indented Fence",
+            "  ```",
+            "",
+            "- Parent:",
+            "  - Nested:",
+            "    ```markdown",
+            "    #### Skipped Heading In List Fence",
+            "    ```",
+            "",
+            "#### Real Skipped Heading Outside Fence",
+        ]
+
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [17]
+
+    def test_ignore_comment_on_opening_fence_still_tracks_code_block(
+        self, rule: Rule3HeadingIncrement
+    ) -> None:
+        """Ignoring a fence opener line must not disable code-block tracking for its body."""
+        lines = [
+            "## Section",
+            "",
+            "<!-- check-md-ignore-next -->",
+            "```markdown",
+            "#### Heading Inside Fence Opened On Ignored Line",
+            "```",
+            "",
+            "### Valid Increment After Fence",
+        ]
+
+        violations = rule.check_file(lines)
+
+        assert violations == []
+
     # =================================================================
     # Ignore Comment Handling
     # =================================================================

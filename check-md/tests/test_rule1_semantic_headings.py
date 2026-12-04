@@ -237,6 +237,54 @@ class TestRule1SemanticHeadings:
         assert len(violations) == 1
         assert violations[0].line_number == 2
 
+    def test_ignores_standalone_bold_inside_indented_fenced_code_blocks_in_lists(
+        self, rule: Rule1SemanticHeadings
+    ) -> None:
+        """Indented backtick/tilde fences inside nested lists must not trigger ADR-002-R1."""
+        lines = [
+            "- Parent:",
+            "  - Nested backtick fence:",
+            "    ```markdown",
+            "",
+            "    **Not a Heading**",
+            "    ```",
+            "  - Nested tilde fence:",
+            "    ~~~markdown",
+            "",
+            "    **Also Not a Heading**",
+            "    ~~~",
+            "1. Ordered parent:",
+            "   - Sub-step:",
+            "     ```markdown",
+            "",
+            "     **Still Not a Heading**",
+            "     ```",
+            "",
+            "**Real Standalone Bold Heading**",
+        ]
+
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [19]
+
+    def test_unclosed_indented_fence_closes_on_list_exit(
+        self, rule: Rule1SemanticHeadings
+    ) -> None:
+        """Unclosed indented fence closes when outdented bold text exits the list container."""
+        lines = [
+            "- Parent:",
+            "  - Nested:",
+            "    ```markdown",
+            "",
+            "    **Ignored Inside Fence**",
+            "",
+            "**Outdented Bold Heading**",
+        ]
+
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [7]
+
     def test_inline_content_after_colon_not_converted(self, rule: Rule1SemanticHeadings) -> None:
         """Should NOT convert when there's any content after colon on same line."""
         lines = [

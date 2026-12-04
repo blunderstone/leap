@@ -99,6 +99,278 @@ def build_ignore_set(lines: list[str]) -> Set[int]:
     return ignored_lines
 
 
+# CommonMark Section 2.2 / 4.1 / 4.5 / 5.2 constants and patterns
+_TAB_STOP = 4
+_MAX_FENCE_RELATIVE_INDENT = 3
+_MAX_LIST_MARKER_SPACES = 4
+_THEMATIC_BREAK_PATTERN = re.compile(
+    r"^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$"
+)
+_LIST_MARKER_PATTERN = re.compile(r"^([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*)|)$")
+_FENCE_OPEN_PATTERN = re.compile(r"^(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_PATTERN = re.compile(r"^(`{3,}|~{3,})[ \t]*$")
+
+
+class _LineKind(Enum):
+    """Line classification produced by ``_CodeFenceTracker.step()``."""
+
+    BLANK = "blank"
+    FENCE_OPEN = "fence_open"
+    FENCE_BODY = "fence_body"
+    FENCE_CLOSE = "fence_close"
+    INDENTED_CODE = "indented_code"
+    LIST_ITEM = "list_item"
+    NORMAL = "normal"
+
+
+def _advance_columns(start_col: int, whitespace: str) -> int:
+    """Advance visual column index across spaces and 4-column CommonMark tab stops."""
+    col = start_col
+    for ch in whitespace:
+        if ch == "\t":
+            col += _TAB_STOP - (col % _TAB_STOP)
+        else:
+            col += 1
+    return col
+
+
+def _leading_indent_columns(text: str) -> tuple[int, str]:
+    """Compute leading indentation width using 4-column CommonMark tab stops.
+
+    Args:
+        text: Single line with trailing newline characters stripped
+
+    Returns:
+        Tuple of ``(indent_col, rest)`` where ``indent_col`` is the visual column
+        index of the first non-space/non-tab character and ``rest`` is the remainder
+    """
+    col = 0
+    idx = 0
+    length = len(text)
+    while idx < length:
+        ch = text[idx]
+        if ch == " ":
+            col += 1
+        elif ch == "\t":
+            col += _TAB_STOP - (col % _TAB_STOP)
+        else:
+            break
+        idx += 1
+    return col, text[idx:]
+
+
+def _parse_list_marker_content_col(indent_col: int, rest: str) -> int | None:
+    """Parse a CommonMark list marker and compute its item content column.
+
+    Implements CommonMark Section 5.2 list-item marker width rules while excluding
+    thematic breaks (Section 4.1, e.g., ``---`` or ``* * *``):
+    - Bullet markers: ``-``, ``*``, ``+``
+    - Ordered markers: 1 to 9 ASCII digits followed by ``.`` or ``)``
+    - Empty items or markers followed by 5+ spaces of indentation set the content
+      column to ``indent_col + len(marker) + 1``; otherwise the separating spaces
+      (with 4-column tab expansion) determine the content column.
+
+    Args:
+        indent_col: Expanded leading visual column of the line
+        rest: Line content after leading indentation
+
+    Returns:
+        Item content column index if ``rest`` starts a list item, or ``None``
+    """
+    if _THEMATIC_BREAK_PATTERN.match(rest):
+        return None
+
+    match = _LIST_MARKER_PATTERN.match(rest)
+    if not match:
+        return None
+
+    marker, whitespace, trailing = match.groups()
+    after_marker_col = indent_col + len(marker)
+    if not whitespace or not trailing:
+        return after_marker_col + 1
+
+    content_col = _advance_columns(after_marker_col, whitespace)
+    if content_col - after_marker_col > _MAX_LIST_MARKER_SPACES:
+        return after_marker_col + 1
+    return content_col
+
+
+def _match_fence_open(rest: str) -> tuple[str, int] | None:
+    """Match a CommonMark opening code fence (Section 4.5).
+
+    Args:
+        rest: Line content after leading indentation
+
+    Returns:
+        ``(fence_char, fence_len)`` if valid opening fence, else ``None``
+    """
+    match = _FENCE_OPEN_PATTERN.match(rest)
+    if not match:
+        return None
+    marker, info = match.groups()
+    # CommonMark Section 4.5: backtick fence info strings cannot contain backticks
+    if marker[0] == "`" and "`" in info:
+        return None
+    return marker[0], len(marker)
+
+
+def _match_fence_close(rest: str, fence_char: str, fence_len: int) -> bool:
+    """Return True if ``rest`` is a valid CommonMark closing fence for the active block."""
+    match = _FENCE_CLOSE_PATTERN.match(rest)
+    if not match:
+        return False
+    marker = match.group(1)
+    return marker[0] == fence_char and len(marker) >= fence_len
+
+
+class _CodeFenceTracker:
+    """Track CommonMark list-item containers, fenced code blocks, and indented code blocks.
+
+    Maintains a stack of active list-item content columns so fenced code blocks
+    indented 4 or more spaces inside single or nested list items are recognized
+    (``container_col <= indent_col <= container_col + 3``) while preserving
+    CommonMark indented code block rules (``indent_col >= container_col + 4``
+    after a blank line or continuing indented code) and closing unclosed indented
+    fences whenever subsequent content exits the enclosing list container.
+    """
+
+    __slots__ = (
+        "list_indents",
+        "in_fenced_code",
+        "fence_char",
+        "fence_len",
+        "fence_container_col",
+        "in_indented_code",
+        "prev_blank",
+    )
+
+    def __init__(self) -> None:
+        self.list_indents: list[int] = []
+        self.in_fenced_code: bool = False
+        self.fence_char: str = ""
+        self.fence_len: int = 0
+        self.fence_container_col: int = 0
+        self.in_indented_code: bool = False
+        self.prev_blank: bool = True
+
+    @property
+    def fence_marker(self) -> str | None:
+        """Return the active opening fence delimiter (e.g., ``'```'``), or ``None``."""
+        return self.fence_char * self.fence_len if self.in_fenced_code else None
+
+    def mark_blank(self) -> None:
+        """Record a blank line outside fenced code (preserves open list containers)."""
+        self.in_indented_code = False
+        self.prev_blank = True
+
+    def mark_non_blank(self) -> None:
+        """Record a non-blank line consumed by an external multi-line construct."""
+        self.in_indented_code = False
+        self.prev_blank = False
+
+    def _close_fence(self) -> None:
+        """Reset active fenced code block state while preserving list containers."""
+        self.in_fenced_code = False
+        self.fence_char = ""
+        self.fence_len = 0
+        self.fence_container_col = 0
+
+    def _step_in_fenced_code(self, indent_col: int, rest: str) -> _LineKind | None:
+        """Handle a line while inside an open fenced code block.
+
+        Returns ``FENCE_BODY`` or ``FENCE_CLOSE`` when the line belongs to the
+        active fence, or ``None`` if an unclosed indented fence ended because the
+        line outdented past ``fence_container_col`` and must be re-classified.
+        """
+        if not rest:
+            self.prev_blank = False
+            return _LineKind.FENCE_BODY
+
+        # Unclosed indented fence ends when a non-blank line exits its list container
+        if self.fence_container_col > 0 and indent_col < self.fence_container_col:
+            self._close_fence()
+            return None
+
+        max_close_col = self.fence_container_col + _MAX_FENCE_RELATIVE_INDENT
+        if self.fence_container_col <= indent_col <= max_close_col and _match_fence_close(
+            rest, self.fence_char, self.fence_len
+        ):
+            self._close_fence()
+            self.prev_blank = False
+            return _LineKind.FENCE_CLOSE
+
+        self.prev_blank = False
+        return _LineKind.FENCE_BODY
+
+    def step(self, raw_line: str) -> _LineKind:
+        """Advance tracker state for one Markdown line and return its classification.
+
+        Args:
+            raw_line: Raw Markdown line (with or without trailing ``\\n`` / ``\\r\\n``)
+
+        Returns:
+            ``_LineKind`` indicating whether the line is blank, part of a fenced
+            or indented code block, a list item opener, or normal prose
+        """
+        text = raw_line.rstrip("\r\n")
+        indent_col, rest = _leading_indent_columns(text)
+
+        if self.in_fenced_code:
+            fenced_kind = self._step_in_fenced_code(indent_col, rest)
+            if fenced_kind is not None:
+                return fenced_kind
+
+        if not rest:
+            self.mark_blank()
+            return _LineKind.BLANK
+
+        # Pop list containers whose content column exceeds this line's indentation
+        while self.list_indents and self.list_indents[-1] > indent_col:
+            self.list_indents.pop()
+
+        container_col = self.list_indents[-1] if self.list_indents else 0
+        rel_indent = indent_col - container_col
+
+        # CommonMark Section 4.4: 4+ spaces past active container starts/continues indented code
+        if rel_indent > _MAX_FENCE_RELATIVE_INDENT:
+            if self.in_indented_code or self.prev_blank:
+                self.in_indented_code = True
+                self.prev_blank = False
+                return _LineKind.INDENTED_CODE
+            self.mark_non_blank()
+            return _LineKind.NORMAL
+
+        self.mark_non_blank()
+
+        # CommonMark Section 4.5: opening code fence within 0-3 spaces of container column
+        fence_open = _match_fence_open(rest)
+        if fence_open is not None:
+            self.in_fenced_code = True
+            self.fence_char, self.fence_len = fence_open
+            self.fence_container_col = container_col
+            return _LineKind.FENCE_OPEN
+
+        # CommonMark Section 5.2: list item marker within 0-3 spaces of container column
+        list_content_col = _parse_list_marker_content_col(indent_col, rest)
+        if list_content_col is not None:
+            self.list_indents.append(list_content_col)
+            return _LineKind.LIST_ITEM
+
+        return _LineKind.NORMAL
+
+
+_FENCE_CONSUMED_KINDS: frozenset[_LineKind] = frozenset(
+    {_LineKind.FENCE_BODY, _LineKind.FENCE_CLOSE}
+)
+_FENCE_LINE_KINDS: frozenset[_LineKind] = frozenset(
+    {_LineKind.FENCE_OPEN, _LineKind.FENCE_BODY, _LineKind.FENCE_CLOSE}
+)
+_PROSE_BREAK_KINDS: frozenset[_LineKind] = frozenset(
+    {_LineKind.BLANK, _LineKind.FENCE_OPEN, _LineKind.INDENTED_CODE}
+)
+_CODE_SKIP_KINDS: frozenset[_LineKind] = _FENCE_LINE_KINDS | _PROSE_BREAK_KINDS
+
+
 class Rule(ABC):
     """Base class for all markdown linting rules.
 
@@ -176,11 +448,14 @@ class Rule(ABC):
             List of all violations found
         """
         violations: list[Violation] = []
-        in_code_block = False
-        code_block_fence: Optional[str] = None
+        tracker = _CodeFenceTracker()
 
         for i, line in enumerate(lines):
-            # Build context with CURRENT code block state (before processing this line)
+            prev_fence = tracker.fence_marker
+            kind = tracker.step(line)
+            in_code_block = kind in _FENCE_CONSUMED_KINDS
+            code_block_fence = prev_fence if in_code_block else None
+
             context = LineContext(
                 line_number=i + 1,
                 line=line,
@@ -190,19 +465,7 @@ class Rule(ABC):
                 code_block_fence=code_block_fence,
             )
 
-            # Check line with rules
             violations.extend(self.check_line(context))
-
-            # Update code block state AFTER checking the line
-            fence_match = re.match(r"^(`{3,})", line)
-            if fence_match:
-                fence = fence_match.group(1)
-                if not in_code_block:
-                    in_code_block = True
-                    code_block_fence = fence
-                elif fence == code_block_fence:
-                    in_code_block = False
-                    code_block_fence = None
 
         return violations
 
@@ -603,9 +866,8 @@ class Rule3HeadingIncrement(Rule):
             List of all violations found
         """
         violations: list[Violation] = []
-        previous_heading_level: Optional[int] = None
-        in_code_block = False
-        code_block_fence: Optional[str] = None
+        previous_heading_level: int | None = None
+        tracker = _CodeFenceTracker()
 
         # Build ignore set once for the whole file
         ignored_lines = build_ignore_set(lines)
@@ -613,24 +875,9 @@ class Rule3HeadingIncrement(Rule):
         for i, line in enumerate(lines):
             line_num = i + 1  # Convert to 1-indexed
 
-            # Skip ignored lines
-            if line_num in ignored_lines:
-                continue
-
-            # Track code block state
-            fence_match = re.match(r"^(`{3,})", line)
-            if fence_match:
-                fence = fence_match.group(1)
-                if not in_code_block:
-                    in_code_block = True
-                    code_block_fence = fence
-                elif fence == code_block_fence:
-                    in_code_block = False
-                    code_block_fence = None
-                continue
-
-            # Skip lines inside code blocks
-            if in_code_block:
+            # Advance fence state even on ignored lines so code-block tracking stays balanced
+            kind = tracker.step(line)
+            if kind in _FENCE_LINE_KINDS or line_num in ignored_lines:
                 continue
 
             # Check for heading
@@ -1141,26 +1388,12 @@ class Rule5LabelValueSequences(Rule):
             List of all violations found
         """
         violations: list[Violation] = []
-        in_code_block = False
-        code_block_fence: Optional[str] = None
+        tracker = _CodeFenceTracker()
 
         for i, line in enumerate(lines):
             line_num = i + 1
 
-            # Track code block state
-            fence_match = re.match(r"^(`{3,})", line)
-            if fence_match:
-                fence = fence_match.group(1)
-                if not in_code_block:
-                    in_code_block = True
-                    code_block_fence = fence
-                elif fence == code_block_fence:
-                    in_code_block = False
-                    code_block_fence = None
-                continue
-
-            # Skip lines inside code blocks
-            if in_code_block:
+            if tracker.step(line) in _FENCE_LINE_KINDS:
                 continue
 
             # Check if current line matches label-value pattern
@@ -1269,11 +1502,7 @@ class RuleDollarMathCollision(Rule):
     - Pattern C: Odd count of unescaped '$' delimiters in a logical prose block
     """
 
-    FENCE_OPEN_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
-    FENCE_CLOSE_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")
     DISPLAY_MATH_LINE_PATTERN = re.compile(r"^\s*\$\$\s*$")
-    INDENTED_CODE_PATTERN = re.compile(r"^(?: {4}|\t)")
-    LIST_ITEM_PATTERN = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
     HEADING_PATTERN = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
     HORIZONTAL_RULE_PATTERN = re.compile(r"^\s*(?:---+|\*\*\*+|___+)\s*$")
     TABLE_ROW_PATTERN = re.compile(r"^\s*\|")
@@ -1346,20 +1575,16 @@ class RuleDollarMathCollision(Rule):
     def _iter_prose_blocks(self, lines: list[str]) -> list[list[_ProseLine]]:
         """Partition non-ignored Markdown lines into logical prose blocks.
 
-        Tracks fenced code blocks, indented code blocks, multi-line HTML/script/style
-        blocks, display math blocks, inline code spans, and logical prose boundaries
-        (paragraphs, list items, headings, blockquotes, and table rows).
+        Tracks fenced code blocks (including CommonMark list-indented fences),
+        indented code blocks, multi-line HTML/script/style blocks, display math
+        blocks, inline code spans, and logical prose boundaries (paragraphs, list
+        items, headings, blockquotes, and table rows).
         """
         blocks: list[list[_ProseLine]] = []
         prose_block: list[_ProseLine] = []
 
-        in_fenced_code = False
-        fence_char = ""
-        fence_len = 0
+        tracker = _CodeFenceTracker()
         in_display_math = False
-        in_indented_code = False
-        in_list = False
-        prev_blank = True
         html_end_token: str | None = None
 
         def flush_block() -> None:
@@ -1371,97 +1596,60 @@ class RuleDollarMathCollision(Rule):
             line_num = i + 1
             text = raw_line.rstrip("\r\n")
 
-            if in_fenced_code:
-                close_match = self.FENCE_CLOSE_PATTERN.match(text)
-                if (
-                    close_match
-                    and close_match.group(1)[0] == fence_char
-                    and len(close_match.group(1)) >= fence_len
-                ):
-                    in_fenced_code = False
-                    fence_char = ""
-                    fence_len = 0
-                prev_blank = False
-                continue
-
-            if in_display_math:
+            if tracker.in_fenced_code:
+                kind = tracker.step(text)
+                if kind in _FENCE_CONSUMED_KINDS:
+                    continue
+                # Unclosed indented fence exited its list container; re-process line normally
+                text_for_inline = text
+            elif in_display_math:
                 if self.DISPLAY_MATH_LINE_PATTERN.match(text):
                     in_display_math = False
-                prev_blank = False
+                tracker.mark_non_blank()
                 continue
-
-            if html_end_token is not None:
+            elif html_end_token is not None:
                 masked_after_html, html_end_token = self._consume_multiline_html(
                     text, html_end_token
                 )
                 if masked_after_html is None:
-                    prev_blank = False
+                    tracker.mark_non_blank()
+                    continue
+                if masked_after_html.strip() == "":
+                    flush_block()
+                    tracker.mark_blank()
                     continue
                 text_for_inline = masked_after_html
+                tracker.mark_non_blank()
+                kind = _LineKind.NORMAL
             else:
                 text_for_inline = text
+                kind = tracker.step(text)
 
-            if text_for_inline.strip() == "":
+            if kind in _PROSE_BREAK_KINDS:
                 flush_block()
-                in_indented_code = False
-                prev_blank = True
                 continue
 
-            # CommonMark: backtick fence info strings cannot contain backticks
-            open_match = self.FENCE_OPEN_PATTERN.match(text_for_inline)
-            if open_match:
-                marker = open_match.group(1)
-                info = open_match.group(2)
-                if marker[0] == "~" or "`" not in info:
-                    flush_block()
-                    in_fenced_code = True
-                    fence_char = marker[0]
-                    fence_len = len(marker)
-                    in_list = False
-                    in_indented_code = False
-                    prev_blank = False
-                    continue
-
-            if self.DISPLAY_MATH_LINE_PATTERN.match(text_for_inline):
+            if kind == _LineKind.NORMAL and self.DISPLAY_MATH_LINE_PATTERN.match(text_for_inline):
                 flush_block()
                 in_display_math = True
-                in_list = False
-                in_indented_code = False
-                prev_blank = False
                 continue
 
-            # 4+ spaces or leading tab starts an indented code block only outside lists
-            is_indented = bool(self.INDENTED_CODE_PATTERN.match(text_for_inline))
-            if is_indented and (in_indented_code or (prev_blank and not in_list)):
+            if kind == _LineKind.NORMAL and self.HORIZONTAL_RULE_PATTERN.match(text_for_inline):
                 flush_block()
-                in_indented_code = True
-                prev_blank = False
-                continue
-            in_indented_code = False
-
-            if self.HORIZONTAL_RULE_PATTERN.match(text_for_inline):
-                flush_block()
-                in_list = False
-                prev_blank = False
                 continue
 
-            is_list_item = bool(self.LIST_ITEM_PATTERN.match(text_for_inline))
-            is_heading = bool(self.HEADING_PATTERN.match(text_for_inline))
-            is_table_row = bool(self.TABLE_ROW_PATTERN.match(text_for_inline))
-            is_blockquote = bool(self.BLOCKQUOTE_PATTERN.match(text_for_inline))
+            is_list_item = kind == _LineKind.LIST_ITEM
+            is_heading = not is_list_item and bool(self.HEADING_PATTERN.match(text_for_inline))
+            is_table_row = not is_list_item and bool(self.TABLE_ROW_PATTERN.match(text_for_inline))
+            is_blockquote = not is_list_item and bool(
+                self.BLOCKQUOTE_PATTERN.match(text_for_inline)
+            )
 
-            if is_list_item:
+            if is_list_item or is_heading or is_table_row:
                 flush_block()
-                in_list = True
-            elif is_heading or is_table_row:
-                flush_block()
-                in_list = False
             elif is_blockquote:
                 if prose_block and not self.BLOCKQUOTE_PATTERN.match(prose_block[-1].raw_line):
                     flush_block()
-                in_list = False
-            elif prev_blank and not is_indented:
-                in_list = False
 
             masked_line, opened_html = self._mask_inline_ignored(text_for_inline)
             if opened_html is not None:
@@ -1480,8 +1668,6 @@ class RuleDollarMathCollision(Rule):
             # Headings and table rows are standalone single-line logical blocks
             if is_heading or is_table_row:
                 flush_block()
-
-            prev_blank = False
 
         flush_block()
         return blocks
@@ -2097,10 +2283,6 @@ class RuleDateFormatting(Rule):
     blocks, indented code blocks, and free-form prose mentions.
     """
 
-    FENCE_OPEN_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
-    FENCE_CLOSE_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")
-    INDENTED_CODE_PATTERN = re.compile(r"^(?: {4}|\t)")
-
     def __init__(self, severity: Severity = Severity.ERROR) -> None:
         """Initialize MD-DATE-001 date formatting rule.
 
@@ -2221,8 +2403,9 @@ class RuleDateFormatting(Rule):
     def check_file(self, lines: list[str]) -> list[Violation]:
         """Check entire file for non-ISO 8601 date metadata headers.
 
-        Tracks backtick/tilde fenced code blocks (including nested multi-character
-        fences) and 4-space/tab indented code blocks so code examples are skipped.
+        Uses ``_CodeFenceTracker`` to skip backtick/tilde fenced code blocks
+        (including list-indented and nested multi-character fences) and
+        CommonMark indented code blocks.
 
         Args:
             lines: All lines in the file
@@ -2231,51 +2414,11 @@ class RuleDateFormatting(Rule):
             List of violations found across the file
         """
         violations: list[Violation] = []
-        in_fenced_code = False
-        fence_char = ""
-        fence_len = 0
-        in_indented_code = False
-        prev_blank = True
+        tracker = _CodeFenceTracker()
 
         for i, raw_line in enumerate(lines):
-            text = raw_line.rstrip("\r\n")
-
-            if in_fenced_code:
-                close_match = self.FENCE_CLOSE_PATTERN.match(text)
-                if (
-                    close_match
-                    and close_match.group(1)[0] == fence_char
-                    and len(close_match.group(1)) >= fence_len
-                ):
-                    in_fenced_code = False
-                    fence_char = ""
-                    fence_len = 0
-                prev_blank = False
+            if tracker.step(raw_line) in _CODE_SKIP_KINDS:
                 continue
-
-            if text.strip() == "":
-                in_indented_code = False
-                prev_blank = True
-                continue
-
-            open_match = self.FENCE_OPEN_PATTERN.match(text)
-            if open_match:
-                marker = open_match.group(1)
-                info = open_match.group(2)
-                if marker[0] == "~" or "`" not in info:
-                    in_fenced_code = True
-                    fence_char = marker[0]
-                    fence_len = len(marker)
-                    in_indented_code = False
-                    prev_blank = False
-                    continue
-
-            is_indented = bool(self.INDENTED_CODE_PATTERN.match(text))
-            if is_indented and (in_indented_code or prev_blank):
-                in_indented_code = True
-                prev_blank = False
-                continue
-            in_indented_code = False
 
             context = LineContext(
                 line_number=i + 1,
@@ -2285,7 +2428,6 @@ class RuleDateFormatting(Rule):
                 in_code_block=False,
             )
             violations.extend(self.check_line(context))
-            prev_blank = False
 
         return violations
 

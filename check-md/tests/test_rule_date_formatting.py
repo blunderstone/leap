@@ -236,6 +236,71 @@ class TestIgnoredContexts:
         assert len(violations) == 1
         assert violations[0].line_number == 5
 
+    def test_indented_fenced_code_blocks_in_nested_lists_ignored(
+        self, rule: RuleDateFormatting
+    ) -> None:
+        """Indented backtick/tilde fences in nested lists are ignored; dates after are checked."""
+        lines = [
+            "- Parent:",
+            "  - Nested backtick fence:",
+            "    ```markdown",
+            "    **Date:** August 27, 2026",
+            "    ```",
+            "  - Nested tilde fence:",
+            "    ~~~markdown",
+            "    **Date:** August 27, 2026",
+            "    ~~~",
+            "1. Ordered parent:",
+            "   - Sub-step:",
+            "     ```yaml",
+            "     Date: August 27, 2026",
+            "     ```",
+            "",
+            "**Date:** August 27, 2026",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [16]
+
+    def test_top_level_indented_code_block_with_backticks_does_not_swallow_date(
+        self, rule: RuleDateFormatting
+    ) -> None:
+        """Top-level 4-space or tab indented code containing ``` must not open a fence."""
+        lines_spaces = [
+            "Intro paragraph.",
+            "",
+            "    ```markdown",
+            "    **Date:** August 27, 2026",
+            "",
+            "**Date:** August 27, 2026",
+        ]
+        assert [v.line_number for v in rule.check_file(lines_spaces)] == [6]
+
+        lines_tab = [
+            "Intro paragraph.",
+            "",
+            "\t```markdown",
+            "\t**Date:** August 27, 2026",
+            "",
+            "**Date:** August 27, 2026",
+        ]
+        assert [v.line_number for v in rule.check_file(lines_tab)] == [6]
+
+    def test_unclosed_indented_fence_in_list_closes_on_list_exit(
+        self, rule: RuleDateFormatting
+    ) -> None:
+        """An unclosed indented fence in a list closes once subsequent prose exits the list."""
+        lines = [
+            "- Parent:",
+            "  ```markdown",
+            "  **Date:** August 27, 2026",
+            "",
+            "**Date:** August 27, 2026",
+        ]
+        violations = rule.check_file(lines)
+
+        assert [v.line_number for v in violations] == [5]
+
     @pytest.mark.parametrize(
         "line",
         [
