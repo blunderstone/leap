@@ -144,9 +144,9 @@ Designing crisp, stdlib-only regexes and balanced-delimiter checks that accept v
 
 ### Success Criteria
 
-- [ ] `RuleDollarMathCollision.fix_violation()` and `FileFixer` make zero modifications to files containing only legitimate digit-leading inline LaTeX math (including multi-span table rows).
-- [ ] Mixed currency + math lines and table rows escape only currency `$` delimiters without creating unbalanced or newly paired `$` spans, and pass strict idempotency checks.
-- [ ] All Phase 2 tests pass with 90%+ statement and branch coverage on modified modules and zero regressions.
+- [x] `RuleDollarMathCollision.fix_violation()` and `FileFixer` make zero modifications to files containing only legitimate digit-leading inline LaTeX math (including multi-span table rows).
+- [x] Mixed currency + math lines and table rows escape only currency `$` delimiters without creating unbalanced or newly paired `$` spans, and pass strict idempotency checks.
+- [x] All Phase 2 tests pass with 90%+ statement and branch coverage on modified modules and zero regressions.
 
 ### Explicitly Deferred
 
