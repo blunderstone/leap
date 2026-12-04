@@ -351,7 +351,7 @@ Prevent unescaped literal dollar signs (`$`) in prose, lists, and tables from tr
 
 #### Valid Use Cases (Ignored Automatically)
 
-- **Legitimate inline & display LaTeX math:** `$E = mc^2$`, `$O(1)$`, `$\alpha + \beta$`, `$$x^2 + y^2 = z^2$$`
+- **Legitimate inline & display LaTeX math:** Standard expressions (`$E = mc^2$`, `$O(1)$`, `$\alpha + \beta$`), digit-leading inline math (`$1024 \times 1024$`, `$99.18\%$`, `$235$`, `$32, 16, 8, 4, 2, 1$`), and display math (`$$x^2 + y^2 = z^2$$`)
 - **Code environments:** Fenced code blocks (` ``` ` / `~~~`, including CommonMark list-indented and nested fences), indented code blocks, and single/multi-backtick inline code spans
 - **Raw HTML:** `<script>`, `<style>`, HTML comments, and inline HTML tags
 - **Already-escaped dollars:** `\$10`
