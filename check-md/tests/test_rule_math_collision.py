@@ -1010,6 +1010,8 @@ class TestDigitLeadingInlineMath:
             pytest.param("Target is $50k$ this quarter.", id="currency-shorthand-50k"),
             pytest.param("Tier is $10+$ per seat.", id="trailing-operator"),
             pytest.param("Amount is $10,$ before tax.", id="trailing-comma"),
+            pytest.param("Value $10)$ has unmatched closing paren.", id="unmatched-closing-paren"),
+            pytest.param("Tight ampersand $10&20$ must trigger Pattern A.", id="tight-ampersand"),
         ],
     )
     def test_adversarial_currency_adjacent_pairs_still_detected(

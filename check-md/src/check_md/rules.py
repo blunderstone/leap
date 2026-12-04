@@ -1516,7 +1516,7 @@ class RuleDollarMathCollision(Rule):
     INLINE_HTML_TAG_PATTERN = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?/?>")
     CURRENCY_AFTER_DOLLAR_PATTERN = re.compile(r"\d+[\w.,/]*")
 
-    # Patterns for classifying tight digit-leading inline math spans ($...$)
+    # Patterns and delimiter tables for classifying tight digit-leading inline math ($...$)
     _LATEX_TEXT_MACRO_PATTERN = re.compile(
         r"\\(?:text|mathrm|textbf|textit|mathsf|mathtt)\{[^{}]*\}"
     )
@@ -1524,13 +1524,17 @@ class RuleDollarMathCollision(Rule):
         r"/\s*(?:mo|yr|month|year|wk|week|day|hr|hour|user|seat)s?\b",
         re.IGNORECASE,
     )
+    # Match LaTeX commands (\le, \times, \text), escaped math punctuation (\%, \,), and scripts
     _LATEX_SYNTAX_PATTERN = re.compile(r"\\(?:[A-Za-z]+|[%,;:! ])|[\^_]")
     _PURE_NUMERIC_MATH_PATTERN = re.compile(
         r"^\d+(?:\.\d+)?(?:\s*[,;]\s*\d+(?:\.\d+)?)*$"
     )
     _MATH_OPERATOR_PATTERN = re.compile(r"[=<>+\-*/:]")
+    # Two or more letters signal prose/currency words (e.g., USD) while allowing single-letter vars
     _PROSE_WORD_PATTERN = re.compile(r"[A-Za-z]{2,}")
     _DANGLING_MATH_ENDINGS = frozenset({",", ";", "+", "-", "*", "/", "=", "<", ">", ":"})
+    _MATH_CLOSING_DELIMITERS: dict[str, str] = {")": "(", "]": "[", "}": "{"}
+    _MATH_OPENING_DELIMITERS: frozenset[str] = frozenset(_MATH_CLOSING_DELIMITERS.values())
 
     # Mapping of raw multi-line HTML openers to (token_key, close_pattern)
     _RAW_HTML_REGIONS: tuple[tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
@@ -1824,40 +1828,62 @@ class RuleDollarMathCollision(Rule):
             pos += 1
         return None
 
+    @staticmethod
     def _can_open_inline_math(
-        self, prose_block: list[_ProseLine], block_idx: int, col: int
+        prose_block: list[_ProseLine], block_idx: int, col: int
     ) -> bool:
         """Return True if ``$`` at ``(block_idx, col)`` satisfies Pandoc/GFM opening flanking.
 
         Per Pandoc/GFM inline math rules, an opening ``$`` must be followed immediately
         by a non-whitespace character on the same line.
+
+        Args:
+            prose_block: Logical prose block lines
+            block_idx: Index of the line within ``prose_block``
+            col: Column offset of the ``$`` delimiter
+
+        Returns:
+            True if the delimiter can legally open an inline math span
         """
         masked = prose_block[block_idx].masked_line
         return col + 1 < len(masked) and not masked[col + 1].isspace()
 
+    @staticmethod
     def _can_close_inline_math(
-        self, prose_block: list[_ProseLine], block_idx: int, col: int
+        prose_block: list[_ProseLine], block_idx: int, col: int
     ) -> bool:
         """Return True if ``$`` at ``(block_idx, col)`` satisfies Pandoc/GFM closing flanking.
 
         Per Pandoc/GFM inline math rules, a closing ``$`` must be preceded immediately
         by a non-whitespace character and must not be followed immediately by an ASCII
         digit (which rejects multi-currency sequences such as ``$15–$79+/mo``).
+
+        Args:
+            prose_block: Logical prose block lines
+            block_idx: Index of the line within ``prose_block``
+            col: Column offset of the ``$`` delimiter
+
+        Returns:
+            True if the delimiter can legally close an inline math span
         """
         masked = prose_block[block_idx].masked_line
         if col <= 0 or masked[col - 1].isspace():
             return False
         return not (col + 1 < len(masked) and masked[col + 1].isdigit())
 
-    @staticmethod
-    def _has_balanced_delimiters(text: str) -> bool:
+    @classmethod
+    def _has_balanced_delimiters(cls, text: str) -> bool:
         """Return True if unescaped ``()``, ``[]``, and ``{}`` delimiters are balanced.
 
         Rejects currency fragments that accidentally abut math delimiters (such as
         ``10(`` in ``$10($x = 1$)``) while skipping backslash-escaped delimiters.
+
+        Args:
+            text: Inner text of a candidate inline math span
+
+        Returns:
+            True if all unescaped grouping delimiters match and close cleanly
         """
-        matching_open = {")": "(", "]": "[", "}": "{"}
-        openers = frozenset(matching_open.values())
         stack: list[str] = []
         i = 0
         n = len(text)
@@ -1866,10 +1892,10 @@ class RuleDollarMathCollision(Rule):
             if ch == "\\" and i + 1 < n:
                 i += 2
                 continue
-            if ch in openers:
+            if ch in cls._MATH_OPENING_DELIMITERS:
                 stack.append(ch)
-            elif ch in matching_open:
-                if not stack or stack[-1] != matching_open[ch]:
+            elif ch in cls._MATH_CLOSING_DELIMITERS:
+                if not stack or stack[-1] != cls._MATH_CLOSING_DELIMITERS[ch]:
                     return False
                 stack.pop()
             i += 1
@@ -1878,12 +1904,18 @@ class RuleDollarMathCollision(Rule):
     def _is_digit_leading_inline_math(self, span_text: str) -> bool:
         """Classify whether a tight digit-leading ``$...$`` span is legitimate inline math.
 
-        Rejects unbalanced delimiters, dangling trailing operators/punctuation, and
-        currency billing suffixes outside LaTeX text macros, then accepts spans with
-        LaTeX commands/scripts, pure numeric/tuple sequences, or clean math-operator
-        expressions without multi-letter prose words.
+        Rejects empty spans, unbalanced delimiters, dangling trailing operators or
+        punctuation, and currency billing suffixes outside LaTeX text macros, then
+        accepts spans with LaTeX commands/scripts, pure numeric/tuple sequences, or
+        clean math-operator expressions without multi-letter prose words.
+
+        Args:
+            span_text: Masked text strictly between a tight opening and closing ``$``
+
+        Returns:
+            True if ``span_text`` represents legitimate digit-leading inline LaTeX math
         """
-        if not self._has_balanced_delimiters(span_text):
+        if not span_text or not self._has_balanced_delimiters(span_text):
             return False
 
         if span_text[-1] in self._DANGLING_MATH_ENDINGS:
@@ -1916,6 +1948,13 @@ class RuleDollarMathCollision(Rule):
         Scans adjacent unescaped ``$`` pairs left-to-right using Pandoc/GFM flanking
         rules. Excludes any span containing ``&`` so Pattern A keeps highest priority,
         and classifies digit-leading spans via ``_is_digit_leading_inline_math()``.
+
+        Args:
+            prose_block: Logical prose block lines
+            block_dollars: Ordered ``(block_idx, col)`` positions of unescaped ``$`` signs
+
+        Returns:
+            Set of ``(block_idx, col)`` positions belonging to protected inline math spans
         """
         protected: set[tuple[int, int]] = set()
         idx = 0
@@ -1924,21 +1963,27 @@ class RuleDollarMathCollision(Rule):
         while idx + 1 < count:
             start_bidx, start_col = block_dollars[idx]
             end_bidx, end_col = block_dollars[idx + 1]
-            if self._can_open_inline_math(prose_block, start_bidx, start_col) and (
-                self._can_close_inline_math(prose_block, end_bidx, end_col)
+            if not (
+                self._can_open_inline_math(prose_block, start_bidx, start_col)
+                and self._can_close_inline_math(prose_block, end_bidx, end_col)
             ):
-                span_text = self._extract_block_span(
-                    prose_block, start_bidx, start_col, end_bidx, end_col
-                )
-                if span_text and "&" not in span_text:
-                    if not span_text[0].isdigit() or self._is_digit_leading_inline_math(
-                        span_text
-                    ):
-                        protected.add((start_bidx, start_col))
-                        protected.add((end_bidx, end_col))
-                        idx += 2
-                        continue
-            idx += 1
+                idx += 1
+                continue
+
+            span_text = self._extract_block_span(
+                prose_block, start_bidx, start_col, end_bidx, end_col
+            )
+            if not span_text or "&" in span_text:
+                idx += 1
+                continue
+
+            if span_text[0].isdigit() and not self._is_digit_leading_inline_math(span_text):
+                idx += 1
+                continue
+
+            protected.add((start_bidx, start_col))
+            protected.add((end_bidx, end_col))
+            idx += 2
 
         return protected
 
@@ -2053,7 +2098,7 @@ class RuleDollarMathCollision(Rule):
 
         for block_idx, col in remaining_dollars:
             masked = prose_block[block_idx].masked_line
-            can_open = col + 1 < len(masked) and not masked[col + 1].isspace()
+            can_open = self._can_open_inline_math(prose_block, block_idx, col)
             can_close = col > 0 and not masked[col - 1].isspace()
 
             if can_close and open_stack:
