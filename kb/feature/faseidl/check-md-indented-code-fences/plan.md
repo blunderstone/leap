@@ -80,10 +80,10 @@ This plan fixes CommonMark indented fenced code block tracking in `check-md` (is
 
 ### Success Criteria
 
-- [ ] `_CodeFenceTracker` and CommonMark indentation/list-marker helpers are implemented in `check-md/src/check_md/rules.py` with Google-style docstrings and inline comments.
-- [ ] Both minimal reproductions and all 5 real-world cases from issue #96 produce zero `MD-MATH-001` violations and zero `fix_violation()` edits.
-- [ ] All CommonMark edge cases (tilde/longer fences, blank lines before fences, nested/multi-digit/tabbed lists, top-level 4-space indented code blocks containing ```` ``` ````, unclosed indented fences on list exit, and surrounding prose collisions) pass.
-- [ ] Phase 1 tests pass with 90%+ coverage on new/modified code and zero regressions in existing tests.
+- [x] `_CodeFenceTracker` and CommonMark indentation/list-marker helpers are implemented in `check-md/src/check_md/rules.py` with Google-style docstrings and inline comments.
+- [x] Both minimal reproductions and all 5 real-world cases from issue #96 produce zero `MD-MATH-001` violations and zero `fix_violation()` edits.
+- [x] All CommonMark edge cases (tilde/longer fences, blank lines before fences, nested/multi-digit/tabbed lists, top-level 4-space indented code blocks containing ```` ``` ````, unclosed indented fences on list exit, and surrounding prose collisions) pass.
+- [x] Phase 1 tests pass with 90%+ coverage on new/modified code and zero regressions in existing tests.
 
 ### Explicitly Deferred
 
