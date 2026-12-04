@@ -340,11 +340,339 @@ remove_collection() { # name
 
 SCHEDULE_LABEL="${QMD_SCHEDULE_LABEL:-local.qmd.refresh}"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/${SCHEDULE_LABEL}.plist"
+REFRESH_LOG="${QMD_REFRESH_LOG:-/tmp/qmd-refresh.log}"
 REFRESH_SCRIPT="$SCRIPT_DIR/qmd-refresh"
 QMD_PLATFORM="${QMD_PLATFORM:-$(uname -s)}"
 
+# Parse a positive pending-embedding count from `qmd status` output, tolerating
+# ANSI color sequences and wording variants ("Pending: N need embedding",
+# "Pending embeddings: N", "Needs embedding: N", "N documents need embedding").
+parse_pending_embeddings() {
+  awk '
+    {
+      gsub(/\033\[[0-9;]*[A-Za-z]/, "")
+      line = tolower($0)
+      count = ""
+      if (match(line, /^[[:space:]]*(pending([[:space:]]+embeddings)?|needs[[:space:]]+embedding)[[:space:]]*:[[:space:]]*[0-9]+/)) {
+        seg = substr(line, RSTART, RLENGTH)
+        sub(/^[^0-9]+/, "", seg)
+        count = seg
+      } else if (match(line, /[0-9]+[[:space:]]+(documents?[[:space:]]+)?needs?[[:space:]]+embeddings?/)) {
+        seg = substr(line, RSTART, RLENGTH)
+        sub(/[^0-9].*$/, "", seg)
+        count = seg
+      }
+      if (count != "" && count + 0 > 0) {
+        print count + 0
+        exit
+      }
+    }
+  '
+}
+
+# Resolve the absolute executable path of the qmd binary.
+resolve_qmd_binary() {
+  local qmd_bin
+  qmd_bin="$(command -v qmd 2>/dev/null || true)"
+  if [ -z "$qmd_bin" ] || [ ! -f "$qmd_bin" ] || [ ! -x "$qmd_bin" ]; then
+    return 1
+  fi
+  case "$qmd_bin" in
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*) printf '%s' "$qmd_bin" ;;
+    *) printf '%s/%s' "$(cd "$(dirname "$qmd_bin")" 2>/dev/null && pwd)" "$(basename "$qmd_bin")" ;;
+  esac
+}
+
+# Resolve file and directory symlinks portably (Bash 3.2 / macOS without readlink -f).
+resolve_physical_path() {
+  local target="$1" dir base link hops=0 max_hops=20
+  while [ -L "$target" ] && [ "$hops" -lt "$max_hops" ]; do
+    dir="$(cd "$(dirname "$target")" 2>/dev/null && pwd -P)" || break
+    link="$(readlink "$target" 2>/dev/null)" || break
+    case "$link" in
+      /*) target="$link" ;;
+      *)  target="$dir/$link" ;;
+    esac
+    hops=$((hops + 1))
+  done
+  dir="$(cd "$(dirname "$target")" 2>/dev/null && pwd -P)" || { printf '%s' "$target"; return 0; }
+  base="$(basename "$target")"
+  printf '%s/%s' "$dir" "$base"
+}
+
+# Return 0 if path (logically or after resolving symlinks) sits inside a macOS
+# TCC-protected user directory where launchd agents fail with Operation not permitted.
+is_tcc_protected_path() {
+  local candidate="$1" physical home_real base sub
+  [ -n "${HOME:-}" ] || return 1
+  physical="$(resolve_physical_path "$candidate")"
+  home_real="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
+
+  for base in "$HOME" "$home_real"; do
+    for sub in "Documents" "Desktop" "Downloads" "Library/Mobile Documents"; do
+      case "$candidate" in
+        "$base/$sub"|"$base/$sub/"*) return 0 ;;
+      esac
+      case "$physical" in
+        "$base/$sub"|"$base/$sub/"*) return 0 ;;
+      esac
+    done
+  done
+  return 1
+}
+
+# Inspect launchctl list for the exact SCHEDULE_LABEL row.
+# Outputs "<pid> <status>" (e.g. "- 0", "12345 0", "- 126"), or empty if absent.
+launchd_job_state() {
+  launchctl list 2>/dev/null | awk -v label="$SCHEDULE_LABEL" '
+    $3 == label { print $1, $2; exit }
+  '
+}
+
+# Return the Status column from launchctl list for SCHEDULE_LABEL, or empty if absent.
+launchd_last_exit_status() {
+  local state pid="" status=""
+  state="$(launchd_job_state)"
+  [ -n "$state" ] || return 0
+  read -r pid status <<EOF
+$state
+EOF
+  printf '%s' "$status"
+}
+
+# Kickstart the newly loaded LaunchAgent and verify its exit status so failures
+# (e.g. macOS TCC exit 126 or missing model weights) warn clearly instead of
+# printing a false success checkmark. Always returns 0 (non-fatal).
+verify_launchd_schedule() {
+  local uid ks_out ks_rc=0 state="" pid="" status=""
+  local attempt=0 max_attempts=25 poll_interval="0.2"
+  uid="$(id -u)"
+
+  set +e
+  ks_out="$(launchctl kickstart -k "gui/${uid}/${SCHEDULE_LABEL}" 2>&1)"
+  ks_rc=$?
+  set -e
+
+  # Poll briefly while the job is actively running (PID != "-").
+  while [ "$attempt" -lt "$max_attempts" ]; do
+    state="$(launchd_job_state)"
+    pid=""
+    status=""
+    if [ -n "$state" ]; then
+      read -r pid status <<EOF
+$state
+EOF
+    fi
+    if [ -z "$pid" ] || [ "$pid" = "-" ]; then
+      break
+    fi
+    sleep "$poll_interval"
+    attempt=$((attempt + 1))
+  done
+
+  # Report kickstart failure only when launchctl list has not already captured a
+  # specific non-zero job exit status (which gives a more actionable diagnostic below).
+  if [ "$ks_rc" -ne 0 ] && { [ -z "$status" ] || [ "$status" = "-" ] || [ "$status" = "0" ]; }; then
+    echo "  Warning: loaded $LAUNCH_AGENT, but verification (launchctl kickstart) failed${ks_out:+: $ks_out}" >&2
+    echo "           Check $REFRESH_LOG after the next scheduled run." >&2
+    return 0
+  fi
+
+  if [ -n "$pid" ] && [ "$pid" != "-" ]; then
+    echo "  Warning: daily refresh loaded and started, still running after verification check; verify $REFRESH_LOG" >&2
+    return 0
+  fi
+
+  if [ "$status" = "0" ]; then
+    echo "  ✓ daily refresh installed (06:00); log: $REFRESH_LOG"
+    return 0
+  fi
+
+  if [ -n "$status" ] && [ "$status" != "-" ]; then
+    local is_tcc_err=false
+    if [ "$status" = "126" ]; then
+      is_tcc_err=true
+    elif [ -f "$REFRESH_LOG" ] && grep -iq 'Operation not permitted' "$REFRESH_LOG" 2>/dev/null; then
+      is_tcc_err=true
+    fi
+
+    if [ "$is_tcc_err" = true ]; then
+      echo "  Warning: scheduled qmd embed failed verification (exit ${status})." >&2
+      echo "           macOS TCC blocks launchd agents from executing binaries inside" >&2
+      echo "           protected folders (~/Documents, ~/Desktop, ~/Downloads, or iCloud Drive)." >&2
+      echo "           Install qmd in an unprotected location (e.g., Homebrew or standard global" >&2
+      echo "           npm prefix) and re-run qmd-config. Log: $REFRESH_LOG" >&2
+    else
+      echo "  Warning: scheduled qmd embed failed verification (exit ${status})." >&2
+      echo "           If model weights have not been downloaded yet, run 'qmd pull' then" >&2
+      echo "           'qmd embed', or run 'qmd doctor' for diagnostics. Log: $REFRESH_LOG" >&2
+    fi
+    return 0
+  fi
+
+  echo "  Warning: loaded $LAUNCH_AGENT, but verification could not confirm exit status." >&2
+  echo "           Check $REFRESH_LOG after the next scheduled run." >&2
+  return 0
+}
+
+# Single source of truth for identifying QMD crontab lines (current label,
+# legacy qmd-refresh, or prior qmd embed entries).
+# Mode: "filter" (print non-QMD lines), "match" (print QMD lines),
+# "has" (exit 0 if any match, 1 otherwise).
+cron_awk_qmd() {
+  local mode="$1"
+  awk -v label="# ${SCHEDULE_LABEL}" -v mode="$mode" '
+    {
+      # Ignore commented-out crontab lines so user notes are never treated as active jobs.
+      is_qmd = ($0 !~ /^[[:space:]]*#/) && ( \
+               (index($0, label) > 0) ||
+               (index($0, "qmd-refresh") > 0) ||
+               ($0 ~ /(^|[[:space:]\/"'\''])qmd["'\'']?[[:space:]]+embed([[:space:]]|$)/))
+      if (mode == "filter") {
+        if (!is_qmd) print
+      } else if (mode == "match") {
+        if (is_qmd) print
+      } else if (mode == "has") {
+        if (is_qmd) { found = 1; exit }
+      }
+    }
+    END {
+      if (mode == "has") exit(found ? 0 : 1)
+    }
+  '
+}
+
+# Filter out any existing QMD scheduled entries while preserving unrelated lines.
+cron_filter_out_qmd() {
+  cron_awk_qmd "filter"
+}
+
+# Return 0 if the user crontab contains a QMD scheduled entry (new or legacy).
+cron_has_qmd_entry() {
+  local current
+  current="$(crontab -l 2>/dev/null || true)"
+  [ -n "$current" ] || return 1
+  printf '%s\n' "$current" | cron_awk_qmd "has"
+}
+
+# Extract "<program>\t<PATH-override>" from a crontab line, skipping the 5 cron
+# schedule fields (or @macro) and any leading VAR=VAL environment assignments
+# while respecting single- and double-quoted tokens (e.g. paths with spaces).
+cron_parse_line() {
+  printf '%s\n' "$1" | awk '
+    function next_token(s,   n, i, c, q, tok) {
+      sub(/^[[:space:]]+/, "", s)
+      if (s == "") { rest = ""; return "" }
+      n = length(s)
+      q = ""
+      tok = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q != "") {
+          if (c == q) {
+            q = ""
+          } else {
+            tok = tok c
+          }
+        } else if (c == "\"" || c == "'"'"'") {
+          q = c
+        } else if (c ~ /[[:space:]]/) {
+          rest = substr(s, i + 1)
+          return tok
+        } else {
+          tok = tok c
+        }
+      }
+      rest = ""
+      return tok
+    }
+    {
+      rest = $0
+      first = next_token(rest)
+      if (substr(first, 1, 1) != "@") {
+        for (f = 2; f <= 5; f++) next_token(rest)
+      }
+      line_path = ""
+      while (1) {
+        tok = next_token(rest)
+        if (tok == "" || substr(tok, 1, 1) == "#") break
+        if (tok ~ /^[A-Za-z_][A-Za-z0-9_]*=/) {
+          if (substr(tok, 1, 5) == "PATH=") {
+            line_path = substr(tok, 6)
+          }
+          continue
+        }
+        print tok "\t" line_path
+        exit
+      }
+    }
+  '
+}
+
+# Return 0 if the user crontab has at least one matching QMD entry and every
+# matching entry references an existing executable target.
+cron_schedule_healthy() {
+  local current matches found=0 line parsed prog line_path resolved tab
+  current="$(crontab -l 2>/dev/null || true)"
+  [ -n "$current" ] || return 1
+  matches="$(printf '%s\n' "$current" | cron_awk_qmd "match")"
+  [ -n "$matches" ] || return 1
+  tab="$(printf '\t')"
+
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    found=1
+    parsed="$(cron_parse_line "$line")"
+    [ -n "$parsed" ] || return 1
+    prog="${parsed%%"$tab"*}"
+    line_path=""
+    if [ "${parsed#*"$tab"}" != "$parsed" ]; then
+      line_path="${parsed#*"$tab"}"
+    fi
+    [ -n "$prog" ] || return 1
+    case "$prog" in
+      */*)
+        [ -f "$prog" ] && [ -x "$prog" ] || return 1
+        ;;
+      *)
+        resolved="$(PATH="${line_path:+${line_path}:}${PATH}" command -v "$prog" 2>/dev/null || true)"
+        [ -n "$resolved" ] && [ -f "$resolved" ] && [ -x "$resolved" ] || return 1
+        ;;
+    esac
+  done <<EOF
+$matches
+EOF
+  [ "$found" -eq 1 ]
+}
+
+# Extract ProgramArguments[0] from a macOS LaunchAgent plist.
+# Prefers PlistBuddy on macOS and falls back to a portable POSIX awk parser so
+# QMD_PLATFORM=Darwin tests behave identically on Linux/Windows runners.
+launchd_plist_program() {
+  local plist="$1" pb="${QMD_PLIST_BUDDY:-/usr/libexec/PlistBuddy}" prog=""
+  [ -f "$plist" ] || return 1
+  if [ -n "$pb" ] && [ -x "$pb" ]; then
+    prog="$("$pb" -c "Print :ProgramArguments:0" "$plist" 2>/dev/null || true)"
+    if [ -n "$prog" ]; then
+      printf '%s' "$prog"
+      return 0
+    fi
+  fi
+  awk '
+    /<key>ProgramArguments<\/key>/ { in_pa = 1; next }
+    in_pa && /<\/array>/ { in_pa = 0; exit }
+    in_pa && /<string>/ {
+      line = $0
+      sub(/^.*<string>/, "", line)
+      sub(/<\/string>.*$/, "", line)
+      print line
+      exit
+    }
+  ' "$plist"
+}
+
 # Resolve the Windows path to Git Bash (bash.exe) dynamically from the active
-# MSYS2/Git Bash environment so Task Scheduler invokes qmd-refresh via bash.exe -lc
+# MSYS2/Git Bash environment so Task Scheduler invokes qmd embed via bash.exe -l
 # regardless of where Git for Windows is installed.
 resolve_windows_bash() {
   local bash_bin
@@ -382,29 +710,92 @@ schedule_mechanism() {
   esac
 }
 
-schedule_installed() {
+# Existence check used by --remove-schedule, --uninstall, and to distinguish
+# fresh installation from repairing a broken existing schedule.
+schedule_exists() {
   case "$(schedule_mechanism)" in
     launchd) [ -f "$LAUNCH_AGENT" ] ;;
-    cron) crontab -l 2>/dev/null | grep -q 'qmd-refresh' ;;
+    cron) cron_has_qmd_entry ;;
     schtasks) MSYS2_ARG_CONV_EXCL='*' schtasks /query /tn "$SCHEDULE_LABEL" &>/dev/null ;;
     *) return 1 ;;
   esac
 }
 
+# Observed-health check: returns 0 only when the schedule exists and shows no
+# observed failure (missing/non-executable target or non-zero last exit status).
+# Never triggers reinstall solely because a working custom schedule points to a
+# different executable path than qmd-config would write.
+schedule_healthy() {
+  case "$(schedule_mechanism)" in
+    launchd)
+      [ -f "$LAUNCH_AGENT" ] || return 1
+      local prog status
+      prog="$(launchd_plist_program "$LAUNCH_AGENT")"
+      [ -n "$prog" ] && [ -f "$prog" ] && [ -x "$prog" ] || return 1
+      status="$(launchd_last_exit_status)"
+      case "$status" in
+        ""|"-"|"0") return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    cron)
+      cron_schedule_healthy
+      ;;
+    schtasks)
+      local q_out q_rc=0 last_result=""
+      # Windows Task Scheduler non-error HRESULT codes:
+      # 267009 (0x41301) = SCHED_S_TASK_RUNNING, 267011 (0x41303) = SCHED_S_TASK_HAS_NOT_RUN.
+      local sched_running="267009" sched_not_run="267011"
+      set +e
+      q_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /query /tn "$SCHEDULE_LABEL" /fo LIST /v 2>/dev/null)"
+      q_rc=$?
+      set -e
+      [ "$q_rc" -eq 0 ] || return 1
+      last_result="$(printf '%s\n' "$q_out" | sed -n 's/^Last Result:[[:space:]]*//p' | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$//')"
+      case "$last_result" in
+        ""|"0"|"$sched_running"|"$sched_not_run") return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+schedule_installed() {
+  schedule_healthy
+}
+
 # Scheduled jobs do not read a shell profile, so PATH must be given explicitly.
-# Without the directory holding qmd, the job runs and silently does nothing.
+# Without the directory holding qmd (and node), the job runs and fails to launch.
 schedule_path_value() {
-  local qmd_dir=""
-  if command -v qmd &>/dev/null; then qmd_dir="$(dirname "$(command -v qmd)"):"; fi
+  local qmd_bin="${1:-}" qmd_dir=""
+  if [ -z "$qmd_bin" ]; then
+    qmd_bin="$(command -v qmd 2>/dev/null || true)"
+  fi
+  if [ -n "$qmd_bin" ]; then qmd_dir="$(dirname "$qmd_bin"):"; fi
   printf '%s/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin' "$qmd_dir"
 }
 
 install_schedule() {
-  local path_value
-  path_value="$(schedule_path_value)"
+  # Schedule `<resolved-qmd-binary> embed` directly rather than a repository-local
+  # `qmd-refresh` script: `qmd embed` only reads ~/.cache/qmd (requiring no repo
+  # filesystem access), which avoids macOS TCC protected-folder failures (exit 126)
+  # and keeps the global schedule independent of any single repository checkout.
+  local qmd_bin path_value
+  if ! qmd_bin="$(resolve_qmd_binary)"; then
+    echo "  Warning: could not locate an executable 'qmd' binary; skipping schedule installation." >&2
+    return 0
+  fi
+  path_value="$(schedule_path_value "$qmd_bin")"
 
   case "$(schedule_mechanism)" in
     launchd)
+      if is_tcc_protected_path "$qmd_bin"; then
+        echo "  Warning: resolved qmd binary ($qmd_bin) resides in a macOS TCC-protected folder." >&2
+        echo "           launchd agents cannot execute binaries under ~/Documents, ~/Desktop," >&2
+        echo "           ~/Downloads, or ~/Library/Mobile Documents. Install qmd in an unprotected" >&2
+        echo "           location (e.g., Homebrew or standard global npm prefix)." >&2
+      fi
       mkdir -p "$(dirname "$LAUNCH_AGENT")"
       cat > "$LAUNCH_AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -416,8 +807,8 @@ install_schedule() {
   <string>${SCHEDULE_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${REFRESH_SCRIPT}</string>
-    <string>--quiet</string>
+    <string>${qmd_bin}</string>
+    <string>embed</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict>
@@ -430,35 +821,54 @@ install_schedule() {
     <string>${path_value}</string>
   </dict>
   <key>StandardOutPath</key>
-  <string>/tmp/qmd-refresh.log</string>
+  <string>${REFRESH_LOG}</string>
   <key>StandardErrorPath</key>
-  <string>/tmp/qmd-refresh.log</string>
+  <string>${REFRESH_LOG}</string>
 </dict>
 </plist>
 PLIST
       launchctl unload "$LAUNCH_AGENT" 2>/dev/null || true
       if launchctl load "$LAUNCH_AGENT" 2>/dev/null; then
-        echo "  ✓ daily refresh installed (06:00); log: /tmp/qmd-refresh.log"
+        verify_launchd_schedule
       else
         echo "  Warning: wrote $LAUNCH_AGENT but launchctl load failed" >&2
       fi
       ;;
     cron)
-      # Filter any previous entry before appending, so re-running cannot
-      # accumulate duplicates.
-      local line="0 6 * * * PATH=${path_value} ${REFRESH_SCRIPT} --quiet"
-      (crontab -l 2>/dev/null | grep -v 'qmd-refresh'; echo "$line") | crontab -
-      echo "  ✓ daily refresh installed (06:00) in your crontab"
+      # Strip both prior `# <label>` / `qmd embed` entries and legacy `qmd-refresh`
+      # entries before appending so upgrades never accumulate duplicate lines.
+      local qmd_cmd="$qmd_bin" path_assign="PATH=${path_value}"
+      case "$qmd_bin" in *[[:space:]]*) qmd_cmd="\"$qmd_bin\"" ;; esac
+      case "$path_value" in *[[:space:]]*) path_assign="PATH=\"${path_value}\"" ;; esac
+      local line="0 6 * * * ${path_assign} ${qmd_cmd} embed # ${SCHEDULE_LABEL}"
+      local existing filtered new_crontab cron_out cron_rc=0
+      existing="$(crontab -l 2>/dev/null || true)"
+      filtered="$(printf '%s\n' "$existing" | cron_filter_out_qmd)"
+      if [ -n "$filtered" ]; then
+        new_crontab="${filtered}
+${line}"
+      else
+        new_crontab="$line"
+      fi
+      set +e
+      cron_out="$(printf '%s\n' "$new_crontab" | crontab - 2>&1)"
+      cron_rc=$?
+      set -e
+      if [ "$cron_rc" -eq 0 ]; then
+        echo "  ✓ daily refresh installed (06:00) in your crontab"
+      else
+        echo "  Warning: failed to install cron schedule${cron_out:+: $cron_out}" >&2
+      fi
       ;;
     schtasks)
-      # Invoke qmd-refresh through Git Bash (bash.exe -l <script> --quiet) rather
-      # than PowerShell or bash -lc: PowerShell triggers ShellExecute on extensionless
-      # scripts, and schtasks.exe rewrites single quotes inside /tr into double quotes
-      # (breaking nested quotes in -lc for paths with spaces). Scope
+      # Invoke `<qmd_bin> embed` through Git Bash (`bash.exe -l "<qmd_bin>" embed`)
+      # rather than PowerShell or `bash -lc`: PowerShell triggers ShellExecute on
+      # extensionless shims, and schtasks.exe rewrites single quotes inside /tr into
+      # double quotes (breaking nested quotes in -lc for paths with spaces). Scope
       # MSYS2_ARG_CONV_EXCL='*' so Git Bash does not rewrite schtasks slash flags.
       local win_bash task_cmd sch_out sch_rc=0
       win_bash="$(resolve_windows_bash)"
-      task_cmd="\"${win_bash}\" -l \"${REFRESH_SCRIPT}\" --quiet"
+      task_cmd="\"${win_bash}\" -l \"${qmd_bin}\" embed"
       set +e
       sch_out="$(MSYS2_ARG_CONV_EXCL='*' schtasks /create /tn "$SCHEDULE_LABEL" /tr "$task_cmd" /sc daily /st 06:00 /f 2>&1)"
       sch_rc=$?
@@ -480,9 +890,23 @@ remove_schedule() {
       echo "  ✓ daily refresh removed"
       ;;
     cron)
-      # Guard against empty crontab or removing the only entry, where grep -v exits 1 under pipefail.
-      ((crontab -l 2>/dev/null || true) | grep -v 'qmd-refresh' || true) | crontab -
-      echo "  ✓ daily refresh removed from your crontab"
+      # Read before writing and handle empty crontab safely under set -euo pipefail.
+      local existing filtered cron_out cron_rc=0
+      existing="$(crontab -l 2>/dev/null || true)"
+      filtered="$(printf '%s\n' "$existing" | cron_filter_out_qmd)"
+      set +e
+      if [ -n "$filtered" ]; then
+        cron_out="$(printf '%s\n' "$filtered" | crontab - 2>&1)"
+      else
+        cron_out="$(printf '' | crontab - 2>&1)"
+      fi
+      cron_rc=$?
+      set -e
+      if [ "$cron_rc" -eq 0 ]; then
+        echo "  ✓ daily refresh removed from your crontab"
+      else
+        echo "  Warning: failed to update crontab${cron_out:+: $cron_out}" >&2
+      fi
       ;;
     schtasks)
       local sch_out sch_rc=0
@@ -566,7 +990,7 @@ if [ "$UNINSTALL" = true ]; then
     
     # 2. Remove scheduled refresh job
     echo "Removing scheduled refresh job..."
-    if schedule_installed; then
+    if schedule_exists; then
       remove_schedule
     else
       echo "  - none installed (nothing to remove)"
@@ -759,8 +1183,10 @@ if [ "$DRY_RUN" = true ]; then
     schedule_action="skip"
   elif [ "$(schedule_mechanism)" = none ]; then
     schedule_action="unsupported"
-  elif schedule_installed; then
+  elif schedule_healthy; then
     schedule_action="already-installed"
+  elif schedule_exists; then
+    schedule_action="repair"
   else
     schedule_action="install"
   fi
@@ -936,14 +1362,17 @@ echo ""
 echo "Scheduled refresh..."
 
 if [ "$REMOVE_SCHEDULE" = true ]; then
-  if schedule_installed; then remove_schedule; else echo "  - none installed (nothing to remove)"; fi
+  if schedule_exists; then remove_schedule; else echo "  - none installed (nothing to remove)"; fi
 elif [ "$NO_SCHEDULE" = true ]; then
   echo "  - skipped (--no-schedule)"
 elif [ "$(schedule_mechanism)" = none ]; then
   echo "  - not supported on this platform ($QMD_PLATFORM)"
   echo "    run '$REFRESH_SCRIPT --quiet' periodically by whatever means you prefer"
-elif schedule_installed; then
+elif schedule_healthy; then
   echo "  ✓ already installed (unchanged)"
+elif schedule_exists; then
+  echo "  ⚠ existing schedule is unhealthy; repairing..."
+  install_schedule
 else
   install_schedule
 fi
@@ -979,4 +1408,21 @@ if ! qmd embed; then
   echo "           weights, then 'qmd embed'. See 'qmd doctor' for diagnostics." >&2
 fi
 echo ""
-qmd status
+status_out=""
+status_rc=0
+set +e
+status_out="$(qmd status 2>&1)"
+status_rc=$?
+set -e
+if [ -n "$status_out" ]; then
+  printf '%s\n' "$status_out"
+fi
+if [ "$status_rc" -eq 0 ] && [ -n "$status_out" ]; then
+  pending_count="$(printf '%s\n' "$status_out" | parse_pending_embeddings 2>/dev/null || true)"
+  if [ -n "$pending_count" ]; then
+    echo "" >&2
+    echo "  Warning: ${pending_count} document(s) still pending embedding." >&2
+    echo "           Run 'qmd embed' (or 'qmd pull && qmd embed' if model weights are missing)," >&2
+    echo "           or check ${REFRESH_LOG} to verify the daily scheduled job." >&2
+  fi
+fi
