@@ -130,11 +130,11 @@ This plan delivers the macOS TCC fix, embed-only scheduled job architecture, pos
 
 ### Success Criteria
 
-- [ ] `schedule_healthy()` / `schedule_installed()` detects missing/non-executable targets and non-zero `launchd` last exit statuses, triggering automatic repair when `qmd-config` is re-run.
-- [ ] Working hand-edited `launchd` plists and `cron` entries pointing at valid custom executables with healthy status are preserved untouched.
-- [ ] `--remove-schedule` and `--uninstall` reliably remove broken and legacy scheduled jobs (never falsely reporting "none installed").
-- [ ] `--dry-run` accurately distinguishes `action=install`, `action=repair`, and `action=already-installed`.
-- [ ] All Phase 1 and Phase 2 tests and `scripts/run-all-checks.sh` pass with zero failures.
+- [x] `schedule_healthy()` / `schedule_installed()` detects missing/non-executable targets and non-zero `launchd` last exit statuses, triggering automatic repair when `qmd-config` is re-run.
+- [x] Working hand-edited `launchd` plists and `cron` entries pointing at valid custom executables with healthy status are preserved untouched.
+- [x] `--remove-schedule` and `--uninstall` reliably remove broken and legacy scheduled jobs (never falsely reporting "none installed").
+- [x] `--dry-run` accurately distinguishes `action=install`, `action=repair`, and `action=already-installed`.
+- [x] All Phase 1 and Phase 2 tests and `scripts/run-all-checks.sh` pass with zero failures.
 
 ### Explicitly Deferred
 
