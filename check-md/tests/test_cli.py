@@ -1288,6 +1288,86 @@ class TestCliMathCollisionRule:
         report_after = runner.invoke(app, [str(md_file), "--report", "--min-score", "100"])
         assert report_after.exit_code == 0, report_after.output
 
+    def test_cli_issue_96_indented_fences_zero_violations_and_no_edits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #96 repro must report 0 violations across formats and leave file untouched."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Issue 96 Repro\n"
+            "\n"
+            "- Parent:\n"
+            "  - Nested:\n"
+            "    ```yaml\n"
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n"
+            "    ```\n"
+            "1. Step one:\n"
+            "   - Sub-step:\n"
+            "     ```bash\n"
+            '     --tag "${{ github.ref_name }}"\n'
+            "     ```\n"
+        )
+        md_file = tmp_path / "repro.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        text_res = runner.invoke(app, [str(md_file)])
+        assert text_res.exit_code == 0, text_res.output
+        assert "No violations found" in text_res.stdout
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        assert json.loads(json_res.stdout) == []
+
+        gh_res = runner.invoke(app, [str(md_file), "--format", "github"])
+        assert gh_res.exit_code == 0, gh_res.output
+        assert "MD-MATH-001" not in gh_res.stdout
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+    def test_cli_mixed_indented_fence_and_prose_violation_reports_and_fixes_only_prose(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CLI check and --fix must flag and escape only prose '$' while preserving list fences."""
+        monkeypatch.chdir(tmp_path)
+        original = (
+            "# Mixed Doc\n"
+            "\n"
+            "- Parent:\n"
+            "  - Nested:\n"
+            "    ```yaml\n"
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n"
+            "    ```\n"
+            "- Pricing: $1/mo & $10/yr\n"
+        )
+        expected = original.replace("$1/mo & $10/yr", "\\$1/mo & \\$10/yr")
+        md_file = tmp_path / "mixed.md"
+        md_file.write_text(original, encoding="utf-8")
+
+        json_res = runner.invoke(app, [str(md_file), "--format", "json"])
+        assert json_res.exit_code == 0, json_res.output
+        data = json.loads(json_res.stdout)
+        assert len(data) == 1
+        assert data[0]["rule"] == "MD-MATH-001"
+        assert data[0]["line"] == 8
+
+        dry_res = runner.invoke(app, [str(md_file), "--fix", "--dry-run"])
+        assert dry_res.exit_code == 0, dry_res.output
+        assert md_file.read_text(encoding="utf-8") == original
+
+        fix_res = runner.invoke(app, [str(md_file), "--fix"])
+        assert fix_res.exit_code == 0, fix_res.output
+        assert md_file.read_text(encoding="utf-8") == expected
+
+        after_res = runner.invoke(app, [str(md_file)])
+        assert after_res.exit_code == 0, after_res.output
+        assert "No violations found" in after_res.stdout
+
 
 class TestCliDateFormattingRule:
     """End-to-end CLI integration tests for MD-DATE-001 (iso-date-format)."""

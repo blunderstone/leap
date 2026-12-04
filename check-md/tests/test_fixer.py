@@ -1143,6 +1143,85 @@ class TestFileFixerMathCollision:
         assert md_file.read_text(encoding="utf-8") == expected
         assert checker.check_file(md_file).violations == []
 
+    @pytest.mark.parametrize("strategy", [FixStrategy.CONSERVATIVE, FixStrategy.AGGRESSIVE])
+    def test_indented_fenced_code_blocks_untouched_while_fixing_prose_collision(
+        self, tmp_path: Path, strategy: FixStrategy
+    ) -> None:
+        """Issue #96 indented fences must stay byte-for-byte identical while prose '$' is fixed."""
+        content = (
+            "# Release Guide\n"
+            "\n"
+            "- Pricing summary: $1/mo & $10/yr tiers\n"
+            "- Workflows:\n"
+            "  - Release guard:\n"
+            "    ```yaml\n"
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n"
+            "    ```\n"
+            "1. Deploy:\n"
+            "   - Tag image:\n"
+            "     ```bash\n"
+            '     --tag "${{ github.ref_name }}"\n'
+            "     ```\n"
+            "   - Callback:\n"
+            "     - Redirect:\n"
+            "       ```ts\n"
+            "       const url = `${signUpBase}?\n"
+            "         next=/dashboard`;\n"
+            "       ```\n"
+        )
+        expected = content.replace("$1/mo & $10/yr", "\\$1/mo & \\$10/yr")
+        md_file = tmp_path / "release.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        all_rules = get_all_rules()
+        checker = MarkdownChecker(rules=all_rules)
+        fixer = FileFixer(strategy=strategy, rules=all_rules)
+
+        result = checker.check_file(md_file)
+        assert [v.line_number for v in result.violations] == [3]
+        assert result.violations[0].rule_id == "MD-MATH-001"
+
+        previews = fixer.preview_fixes(md_file, result)
+        assert len(previews) == 1
+        assert "[MD-MATH-001]" in previews[0]
+        assert md_file.read_text(encoding="utf-8") == content
+
+        fixed_count = fixer.fix_file(md_file, result, create_backup=False)
+        assert fixed_count == 1
+        assert md_file.read_text(encoding="utf-8") == expected
+        assert checker.check_file(md_file).violations == []
+
+    def test_file_with_only_indented_fenced_code_blocks_makes_zero_modifications(
+        self, tmp_path: Path
+    ) -> None:
+        """A file with only issue #96 indented fences must produce 0 violations and 0 edits."""
+        content = (
+            "# CI Snippets\n"
+            "\n"
+            "- Parent:\n"
+            "  - Nested:\n"
+            "    ```yaml\n"
+            "    if: ${{ needs.release-please.outputs.releases_created == 'true' }}\n"
+            "    ```\n"
+            "1. Step one:\n"
+            "   - Sub-step:\n"
+            "     ```bash\n"
+            '     --tag "${{ github.ref_name }}"\n'
+            "     ```\n"
+        )
+        md_file = tmp_path / "repro.md"
+        md_file.write_text(content, encoding="utf-8")
+
+        all_rules = get_all_rules()
+        checker = MarkdownChecker(rules=all_rules)
+        fixer = FileFixer(strategy=FixStrategy.CONSERVATIVE, rules=all_rules)
+
+        result = checker.check_file(md_file)
+        assert result.violations == []
+        assert fixer.preview_fixes(md_file, result) == []
+        assert fixer.fix_file(md_file, result, create_backup=False) == 0
+        assert md_file.read_text(encoding="utf-8") == content
+
 
 class TestFileFixerDateFormatting:
     """Tests for FileFixer integration and convergence with MD-DATE-001."""
