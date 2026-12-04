@@ -344,6 +344,32 @@ REFRESH_LOG="${QMD_REFRESH_LOG:-/tmp/qmd-refresh.log}"
 REFRESH_SCRIPT="$SCRIPT_DIR/qmd-refresh"
 QMD_PLATFORM="${QMD_PLATFORM:-$(uname -s)}"
 
+# Parse a positive pending-embedding count from `qmd status` output, tolerating
+# ANSI color sequences and wording variants ("Pending: N need embedding",
+# "Pending embeddings: N", "Needs embedding: N", "N documents need embedding").
+parse_pending_embeddings() {
+  awk '
+    {
+      gsub(/\033\[[0-9;]*[A-Za-z]/, "")
+      line = tolower($0)
+      count = ""
+      if (match(line, /^[[:space:]]*(pending([[:space:]]+embeddings)?|needs[[:space:]]+embedding)[[:space:]]*:[[:space:]]*[0-9]+/)) {
+        seg = substr(line, RSTART, RLENGTH)
+        sub(/^[^0-9]+/, "", seg)
+        count = seg
+      } else if (match(line, /[0-9]+[[:space:]]+(documents?[[:space:]]+)?needs?[[:space:]]+embeddings?/)) {
+        seg = substr(line, RSTART, RLENGTH)
+        sub(/[^0-9].*$/, "", seg)
+        count = seg
+      }
+      if (count != "" && count + 0 > 0) {
+        print count + 0
+        exit
+      }
+    }
+  '
+}
+
 # Resolve the absolute executable path of the qmd binary.
 resolve_qmd_binary() {
   local qmd_bin
@@ -1382,4 +1408,21 @@ if ! qmd embed; then
   echo "           weights, then 'qmd embed'. See 'qmd doctor' for diagnostics." >&2
 fi
 echo ""
-qmd status
+status_out=""
+status_rc=0
+set +e
+status_out="$(qmd status 2>&1)"
+status_rc=$?
+set -e
+if [ -n "$status_out" ]; then
+  printf '%s\n' "$status_out"
+fi
+if [ "$status_rc" -eq 0 ] && [ -n "$status_out" ]; then
+  pending_count="$(printf '%s\n' "$status_out" | parse_pending_embeddings 2>/dev/null || true)"
+  if [ -n "$pending_count" ]; then
+    echo "" >&2
+    echo "  Warning: ${pending_count} document(s) still pending embedding." >&2
+    echo "           Run 'qmd embed' (or 'qmd pull && qmd embed' if model weights are missing)," >&2
+    echo "           or check ${REFRESH_LOG} to verify the daily scheduled job." >&2
+  fi
+fi

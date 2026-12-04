@@ -69,6 +69,32 @@ run_bounded() { # seconds logfile command...
   return "$rc"
 }
 
+# Parse a positive pending-embedding count from `qmd status` output, tolerating
+# ANSI color sequences and wording variants ("Pending: N need embedding",
+# "Pending embeddings: N", "Needs embedding: N", "N documents need embedding").
+parse_pending_embeddings() {
+  awk '
+    {
+      gsub(/\033\[[0-9;]*[A-Za-z]/, "")
+      line = tolower($0)
+      count = ""
+      if (match(line, /^[[:space:]]*(pending([[:space:]]+embeddings)?|needs[[:space:]]+embedding)[[:space:]]*:[[:space:]]*[0-9]+/)) {
+        seg = substr(line, RSTART, RLENGTH)
+        sub(/^[^0-9]+/, "", seg)
+        count = seg
+      } else if (match(line, /[0-9]+[[:space:]]+(documents?[[:space:]]+)?needs?[[:space:]]+embeddings?/)) {
+        seg = substr(line, RSTART, RLENGTH)
+        sub(/[^0-9].*$/, "", seg)
+        count = seg
+      }
+      if (count != "" && count + 0 > 0) {
+        print count + 0
+        exit
+      }
+    }
+  '
+}
+
 #======================================================================
 # Refresh the index
 #======================================================================
@@ -87,6 +113,20 @@ echo "qmd: updating index..."
 if run_bounded 60 "$LOG" qmd update; then
   echo "qmd: index updated."
   rm -f "$LOG"
+
+  # Surface pending embeddings from `qmd status` under a short bounded timeout so
+  # stalled background schedules become visible immediately without blocking commits.
+  STATUS_LOG="$(mktemp "${tmp_dir:-/tmp}/qmd-status.XXXXXX" 2>/dev/null || mktemp "/tmp/qmd-status.XXXXXX" 2>/dev/null || true)"
+  if [ -n "$STATUS_LOG" ]; then
+    status_timeout="${QMD_STATUS_TIMEOUT:-5}"
+    if run_bounded "$status_timeout" "$STATUS_LOG" qmd status; then
+      pending_count="$(parse_pending_embeddings < "$STATUS_LOG" 2>/dev/null || true)"
+      if [ -n "$pending_count" ]; then
+        echo "qmd: ${pending_count} document(s) pending embedding — run 'qmd embed' or check /tmp/qmd-refresh.log"
+      fi
+    fi
+    rm -f "$STATUS_LOG"
+  fi
 else
   echo "qmd: index update skipped (failed or timed out); commit continues." >&2
   echo "     details: $LOG" >&2
