@@ -227,6 +227,9 @@ class TestMarkdownCheckerConfig:
     ALL_FIVE_VIOLATIONS_MD = (
         "# Title\n"
         "\n"
+        "**Author:** Jane Doe\n"  # Rule 5
+        "**Date:** 2026-12-02\n"
+        "\n"
         "**Pseudo Heading**\n"  # Rule 1
         "\n"
         "Paragraph text\n"
@@ -234,14 +237,13 @@ class TestMarkdownCheckerConfig:
         "\n"
         "### Skipped Level 2\n"  # Rule 3
         "\n"
+        # Placed last: per CommonMark Section 4.5, a malformed nested 3-backtick
+        # block leaves the trailing fence open until EOF.
         "```markdown\n"  # Rule 4
         "```python\n"
         "print('hi')\n"
         "```\n"
         "```\n"
-        "\n"
-        "**Author:** Jane Doe\n"  # Rule 5
-        "**Date:** 2026-12-02\n"
     )
 
     def test_config_none_preserves_default_behavior(self, tmp_path: Path) -> None:

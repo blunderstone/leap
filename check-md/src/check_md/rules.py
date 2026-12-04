@@ -253,6 +253,11 @@ class _CodeFenceTracker:
         self.in_indented_code: bool = False
         self.prev_blank: bool = True
 
+    @property
+    def fence_marker(self) -> str | None:
+        """Return the active opening fence delimiter (e.g., ``'```'``), or ``None``."""
+        return self.fence_char * self.fence_len if self.in_fenced_code else None
+
     def mark_blank(self) -> None:
         """Record a blank line outside fenced code (preserves open list containers)."""
         self.in_indented_code = False
@@ -357,9 +362,13 @@ class _CodeFenceTracker:
 _FENCE_CONSUMED_KINDS: frozenset[_LineKind] = frozenset(
     {_LineKind.FENCE_BODY, _LineKind.FENCE_CLOSE}
 )
+_FENCE_LINE_KINDS: frozenset[_LineKind] = frozenset(
+    {_LineKind.FENCE_OPEN, _LineKind.FENCE_BODY, _LineKind.FENCE_CLOSE}
+)
 _PROSE_BREAK_KINDS: frozenset[_LineKind] = frozenset(
     {_LineKind.BLANK, _LineKind.FENCE_OPEN, _LineKind.INDENTED_CODE}
 )
+_CODE_SKIP_KINDS: frozenset[_LineKind] = _FENCE_LINE_KINDS | _PROSE_BREAK_KINDS
 
 
 class Rule(ABC):
@@ -439,11 +448,14 @@ class Rule(ABC):
             List of all violations found
         """
         violations: list[Violation] = []
-        in_code_block = False
-        code_block_fence: Optional[str] = None
+        tracker = _CodeFenceTracker()
 
         for i, line in enumerate(lines):
-            # Build context with CURRENT code block state (before processing this line)
+            prev_fence = tracker.fence_marker
+            kind = tracker.step(line)
+            in_code_block = kind in _FENCE_CONSUMED_KINDS
+            code_block_fence = prev_fence if in_code_block else None
+
             context = LineContext(
                 line_number=i + 1,
                 line=line,
@@ -453,19 +465,7 @@ class Rule(ABC):
                 code_block_fence=code_block_fence,
             )
 
-            # Check line with rules
             violations.extend(self.check_line(context))
-
-            # Update code block state AFTER checking the line
-            fence_match = re.match(r"^(`{3,})", line)
-            if fence_match:
-                fence = fence_match.group(1)
-                if not in_code_block:
-                    in_code_block = True
-                    code_block_fence = fence
-                elif fence == code_block_fence:
-                    in_code_block = False
-                    code_block_fence = None
 
         return violations
 
@@ -866,9 +866,8 @@ class Rule3HeadingIncrement(Rule):
             List of all violations found
         """
         violations: list[Violation] = []
-        previous_heading_level: Optional[int] = None
-        in_code_block = False
-        code_block_fence: Optional[str] = None
+        previous_heading_level: int | None = None
+        tracker = _CodeFenceTracker()
 
         # Build ignore set once for the whole file
         ignored_lines = build_ignore_set(lines)
@@ -876,24 +875,9 @@ class Rule3HeadingIncrement(Rule):
         for i, line in enumerate(lines):
             line_num = i + 1  # Convert to 1-indexed
 
-            # Skip ignored lines
-            if line_num in ignored_lines:
-                continue
-
-            # Track code block state
-            fence_match = re.match(r"^(`{3,})", line)
-            if fence_match:
-                fence = fence_match.group(1)
-                if not in_code_block:
-                    in_code_block = True
-                    code_block_fence = fence
-                elif fence == code_block_fence:
-                    in_code_block = False
-                    code_block_fence = None
-                continue
-
-            # Skip lines inside code blocks
-            if in_code_block:
+            # Advance fence state even on ignored lines so code-block tracking stays balanced
+            kind = tracker.step(line)
+            if kind in _FENCE_LINE_KINDS or line_num in ignored_lines:
                 continue
 
             # Check for heading
@@ -1404,26 +1388,12 @@ class Rule5LabelValueSequences(Rule):
             List of all violations found
         """
         violations: list[Violation] = []
-        in_code_block = False
-        code_block_fence: Optional[str] = None
+        tracker = _CodeFenceTracker()
 
         for i, line in enumerate(lines):
             line_num = i + 1
 
-            # Track code block state
-            fence_match = re.match(r"^(`{3,})", line)
-            if fence_match:
-                fence = fence_match.group(1)
-                if not in_code_block:
-                    in_code_block = True
-                    code_block_fence = fence
-                elif fence == code_block_fence:
-                    in_code_block = False
-                    code_block_fence = None
-                continue
-
-            # Skip lines inside code blocks
-            if in_code_block:
+            if tracker.step(line) in _FENCE_LINE_KINDS:
                 continue
 
             # Check if current line matches label-value pattern
@@ -2313,10 +2283,6 @@ class RuleDateFormatting(Rule):
     blocks, indented code blocks, and free-form prose mentions.
     """
 
-    FENCE_OPEN_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
-    FENCE_CLOSE_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")
-    INDENTED_CODE_PATTERN = re.compile(r"^(?: {4}|\t)")
-
     def __init__(self, severity: Severity = Severity.ERROR) -> None:
         """Initialize MD-DATE-001 date formatting rule.
 
@@ -2437,8 +2403,9 @@ class RuleDateFormatting(Rule):
     def check_file(self, lines: list[str]) -> list[Violation]:
         """Check entire file for non-ISO 8601 date metadata headers.
 
-        Tracks backtick/tilde fenced code blocks (including nested multi-character
-        fences) and 4-space/tab indented code blocks so code examples are skipped.
+        Uses ``_CodeFenceTracker`` to skip backtick/tilde fenced code blocks
+        (including list-indented and nested multi-character fences) and
+        CommonMark indented code blocks.
 
         Args:
             lines: All lines in the file
@@ -2447,51 +2414,11 @@ class RuleDateFormatting(Rule):
             List of violations found across the file
         """
         violations: list[Violation] = []
-        in_fenced_code = False
-        fence_char = ""
-        fence_len = 0
-        in_indented_code = False
-        prev_blank = True
+        tracker = _CodeFenceTracker()
 
         for i, raw_line in enumerate(lines):
-            text = raw_line.rstrip("\r\n")
-
-            if in_fenced_code:
-                close_match = self.FENCE_CLOSE_PATTERN.match(text)
-                if (
-                    close_match
-                    and close_match.group(1)[0] == fence_char
-                    and len(close_match.group(1)) >= fence_len
-                ):
-                    in_fenced_code = False
-                    fence_char = ""
-                    fence_len = 0
-                prev_blank = False
+            if tracker.step(raw_line) in _CODE_SKIP_KINDS:
                 continue
-
-            if text.strip() == "":
-                in_indented_code = False
-                prev_blank = True
-                continue
-
-            open_match = self.FENCE_OPEN_PATTERN.match(text)
-            if open_match:
-                marker = open_match.group(1)
-                info = open_match.group(2)
-                if marker[0] == "~" or "`" not in info:
-                    in_fenced_code = True
-                    fence_char = marker[0]
-                    fence_len = len(marker)
-                    in_indented_code = False
-                    prev_blank = False
-                    continue
-
-            is_indented = bool(self.INDENTED_CODE_PATTERN.match(text))
-            if is_indented and (in_indented_code or prev_blank):
-                in_indented_code = True
-                prev_blank = False
-                continue
-            in_indented_code = False
 
             context = LineContext(
                 line_number=i + 1,
@@ -2501,7 +2428,6 @@ class RuleDateFormatting(Rule):
                 in_code_block=False,
             )
             violations.extend(self.check_line(context))
-            prev_blank = False
 
         return violations
 
