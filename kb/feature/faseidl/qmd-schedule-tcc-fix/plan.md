@@ -198,11 +198,11 @@ MEDIUM — Requires careful portable parsing of both XML plists (on macOS and no
 
 ### Success Criteria
 
-- [ ] `scripts/qmd/pre-commit-qmd` surfaces non-zero pending embedding counts from `qmd status` under a short bounded timeout while always exiting `0` and staying silent on `0` pending or errors.
-- [ ] `scripts/qmd/qmd-config` highlights non-zero pending embedding counts clearly at the end of setup.
-- [ ] `kb/guide-qmd-config.md` and `scripts/qmd/README.md` accurately document embed-only scheduling, macOS TCC considerations, automatic schedule repair, and pending-embedding notices, passing `check-md`.
-- [ ] Full `scripts/run-all-checks.sh` passes locally on macOS, and both `ubuntu-latest` and `windows-latest` CI jobs pass green.
-- [ ] All requirements and success criteria in `goals.md` are met.
+- [x] `scripts/qmd/pre-commit-qmd` surfaces non-zero pending embedding counts from `qmd status` under a short bounded timeout while always exiting `0` and staying silent on `0` pending or errors.
+- [x] `scripts/qmd/qmd-config` highlights non-zero pending embedding counts clearly at the end of setup.
+- [x] `kb/guide-qmd-config.md` and `scripts/qmd/README.md` accurately document embed-only scheduling, macOS TCC considerations, automatic schedule repair, and pending-embedding notices, passing `check-md`.
+- [x] Full `scripts/run-all-checks.sh` passes locally on macOS, and both `ubuntu-latest` and `windows-latest` CI jobs pass green.
+- [x] All requirements and success criteria in `goals.md` are met.
 
 ### Explicitly Deferred
 

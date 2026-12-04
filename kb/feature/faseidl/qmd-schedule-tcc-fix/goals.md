@@ -112,13 +112,13 @@ Implementation spans `scripts/qmd/qmd-config`, `scripts/qmd/pre-commit-qmd`, com
 
 ## Success Criteria
 
-- [ ] `install_schedule()` schedules `<resolved-qmd-binary> embed` directly on macOS (`launchd`) and Linux/BSD (`cron`) without referencing repository-local `qmd-refresh`, while `scripts/qmd/qmd-refresh` remains intact for interactive use.
-- [ ] On macOS, `install_schedule()` warns if the resolved `qmd` binary resides in a TCC-protected folder and verifies execution after `launchctl load` (via `launchctl kickstart` / exit-status check), emitting an actionable warning instead of `✓` if execution fails.
-- [ ] `schedule_installed()` performs an observed-health check (executable target exists and last exit status is healthy) so re-running `qmd-config` repairs broken `launchd` and `cron` jobs automatically while leaving working hand-edited schedules untouched.
-- [ ] `--remove-schedule` and `--uninstall` cleanly remove both healthy and broken/legacy scheduled jobs without falsely reporting "none installed".
-- [ ] Pending embedding counts from `qmd status` are surfaced cleanly (non-blocking) in `scripts/qmd/pre-commit-qmd` and `scripts/qmd/qmd-config`.
-- [ ] Windows Git Bash (`schtasks`) scheduling and `windows-gitbash.test.sh` continue to work cleanly with zero regressions.
-- [ ] All unit, behavioral, and documentation checks (`scripts/run-all-checks.sh`, `check-md`) pass with zero failures, and `kb/guide-qmd-config.md` and `scripts/qmd/README.md` are updated.
+- [x] `install_schedule()` schedules `<resolved-qmd-binary> embed` directly on macOS (`launchd`) and Linux/BSD (`cron`) without referencing repository-local `qmd-refresh`, while `scripts/qmd/qmd-refresh` remains intact for interactive use.
+- [x] On macOS, `install_schedule()` warns if the resolved `qmd` binary resides in a TCC-protected folder and verifies execution after `launchctl load` (via `launchctl kickstart` / exit-status check), emitting an actionable warning instead of `✓` if execution fails.
+- [x] `schedule_installed()` performs an observed-health check (executable target exists and last exit status is healthy) so re-running `qmd-config` repairs broken `launchd` and `cron` jobs automatically while leaving working hand-edited schedules untouched.
+- [x] `--remove-schedule` and `--uninstall` cleanly remove both healthy and broken/legacy scheduled jobs without falsely reporting "none installed".
+- [x] Pending embedding counts from `qmd status` are surfaced cleanly (non-blocking) in `scripts/qmd/pre-commit-qmd` and `scripts/qmd/qmd-config`.
+- [x] Windows Git Bash (`schtasks`) scheduling and `windows-gitbash.test.sh` continue to work cleanly with zero regressions.
+- [x] All unit, behavioral, and documentation checks (`scripts/run-all-checks.sh`, `check-md`) pass with zero failures, and `kb/guide-qmd-config.md` and `scripts/qmd/README.md` are updated.
 
 ## Constraints
 
