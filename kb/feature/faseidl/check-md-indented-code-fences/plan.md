@@ -147,9 +147,9 @@ Accurately modeling CommonMark list-container stacks and tab-expanded column wid
 
 ### Success Criteria
 
-- [ ] `RuleDateFormatting`, `Rule.check_file()`, `Rule3HeadingIncrement`, and `Rule5LabelValueSequences` use the shared `_CodeFenceTracker`.
-- [ ] Indented fenced code blocks (4+ spaces inside list items) produce zero false positives in `MD-DATE-001`, `ADR-002-R1`, `ADR-002-R3`, and `ADR-002-R5`.
-- [ ] All existing tests in `check-md/tests/` pass with zero regressions and 90%+ coverage on `rules.py`.
+- [x] `RuleDateFormatting`, `Rule.check_file()`, `Rule3HeadingIncrement`, and `Rule5LabelValueSequences` use the shared `_CodeFenceTracker`.
+- [x] Indented fenced code blocks (4+ spaces inside list items) produce zero false positives in `MD-DATE-001`, `ADR-002-R1`, `ADR-002-R3`, and `ADR-002-R5`.
+- [x] All existing tests in `check-md/tests/` pass with zero regressions and 90%+ coverage on `rules.py`.
 
 ### Explicitly Deferred
 
