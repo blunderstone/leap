@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.6.0-rc.0](https://github.com/blunderstone/leap/compare/v1.5.0-rc.0...v1.6.0-rc.0) (2026-12-04)
+
+
+### Features
+
+* **check-md:** add MD-DATE-001 ISO 8601 date validation rule and autofix ([#93](https://github.com/blunderstone/leap/issues/93)) ([2d68285](https://github.com/blunderstone/leap/commit/2d682851d0ea6c2416889e3f9a4ba6a2772929dc))
+* **check-md:** add MD-MATH-001 lint rule and autofix for unescaped dollar sign math collisions ([#92](https://github.com/blunderstone/leap/issues/92)) ([73ef0ec](https://github.com/blunderstone/leap/commit/73ef0ecbbc281b4b8734314aa2519ed2c0af49f1))
+* **skills:** add antigravity cli (agy) skill projection ([#87](https://github.com/blunderstone/leap/issues/87)) ([161501d](https://github.com/blunderstone/leap/commit/161501d597d64a5ed304ade34d42fbfb0b975e44))
+* **skills:** leap-dev deliberate refactor review and gating ([#88](https://github.com/blunderstone/leap/issues/88)) ([0046651](https://github.com/blunderstone/leap/commit/0046651cabacda47bc06f455b50ac27fd85695e3))
+* **skills:** worktree-aware leap-start ([#85](https://github.com/blunderstone/leap/issues/85)) ([df3e0b2](https://github.com/blunderstone/leap/commit/df3e0b2e697994be467883e5272baad2a6822db7))
+
+
+### Bug Fixes
+
+* **check-md:** apply .check-md.yml rules and scoring configuration ([#90](https://github.com/blunderstone/leap/issues/90)) ([6bbb389](https://github.com/blunderstone/leap/commit/6bbb3891b91ac23032bcc1ef1a1817a5e3e82bb0))
+* **check-md:** handle hard-wrapped list items in Rule 2 ([#89](https://github.com/blunderstone/leap/issues/89)) ([f83f083](https://github.com/blunderstone/leap/commit/f83f08351be61cd474668a8a8c78b613f68bec7e))
+* **qmd,setup:** windows/git bash qmd and subdirectory setup fixes ([#94](https://github.com/blunderstone/leap/issues/94)) ([ebf0b96](https://github.com/blunderstone/leap/commit/ebf0b96325ee902d202afa35da6bef7f70715665))
+* **qmd:** scheduled refresh macOS TCC fix and health checks ([#95](https://github.com/blunderstone/leap/issues/95)) ([6a02195](https://github.com/blunderstone/leap/commit/6a021951a5e7ecd0ad4a4e07638930fe86e5696d))
+
 ## [1.5.0-rc.0](https://github.com/blunderstone/leap/compare/v1.4.1-rc.0...v1.5.0-rc.0) (2026-09-02)
 
 
